@@ -1,16 +1,16 @@
 /**
- * Whether a state change sends a push.
+ * Whether a state or recommended-train change sends a push.
  *
  *   - At most MAX_PUSHES_PER_TRIP pushes per trip, ever.
- *   - Push on entering AT_RISK or LIKELY_MISSED.
- *   - One good-news push when the trip drops from AT_RISK back to WATCH or ON_TRACK.
- *   - Inside DECISION_WINDOW_MS of the decision deadline (the last moment the passenger can still
- *     act, such as getting off early or booking the next train), lower the bar: a late warning is
- *     worth more than a quiet phone.
- *   - WATCH alone never pushes: the verdict page shows it.
+ *   - Push on entering AT_RISK, LIKELY_MISSED, or MISSED.
+ *   - One good-news push when the trip drops from AT_RISK or LIKELY_MISSED back to WATCH or ON_TRACK.
+ *   - Inside DECISION_WINDOW_MS of the decision deadline, lower the bar (WATCH also pushes).
+ *   - Push when the recommended next train (alternatives[0].trainNumber) changes after initial eval.
+ *   - WATCH alone outside the decision window never pushes: the verdict page shows it.
+ *   - Never push twice for the same evaluated snapshot (alreadyEvaluatedSameMoment).
  */
 import type { AlertState } from "@fogmode/contracts";
-import { notImplemented } from "../lib/not-implemented";
+import { FINAL_STATES } from "./states";
 
 export const MAX_PUSHES_PER_TRIP = 4;
 export const DECISION_WINDOW_MS = 30 * 60_000;
@@ -18,11 +18,48 @@ export const DECISION_WINDOW_MS = 30 * 60_000;
 export interface PushInput {
   previous: AlertState | null;
   current: AlertState;
+  previousRecommendedTrain?: string | null;
+  recommendedTrain?: string | null;
   pushCount: number;
   now: Date;
   decideBy: Date | null;
+  alreadyEvaluatedSameMoment?: boolean;
 }
 
-export function shouldPush(_input: PushInput): boolean {
-  return notImplemented("shouldPush"); // TODO(prashant): the rules in the header comment
+function isInsideDecisionWindow(now: Date, decideBy: Date | null): boolean {
+  if (!decideBy) return false;
+  const remainingMs = decideBy.getTime() - now.getTime();
+  return remainingMs <= DECISION_WINDOW_MS;
+}
+
+export function shouldPush(input: PushInput): boolean {
+  if (input.alreadyEvaluatedSameMoment) return false;
+  if (input.pushCount >= MAX_PUSHES_PER_TRIP) return false;
+
+  const { previous, current } = input;
+  const stateChanged = previous !== current;
+  const prevRec = input.previousRecommendedTrain ?? null;
+  const currRec = input.recommendedTrain ?? null;
+  const recommendedChanged = previous !== null && !FINAL_STATES.has(current) && prevRec !== currRec;
+
+  if (!stateChanged) {
+    return recommendedChanged;
+  }
+
+  if (current === "AT_RISK" || current === "LIKELY_MISSED" || current === "MISSED") {
+    return true;
+  }
+
+  if (
+    (previous === "AT_RISK" || previous === "LIKELY_MISSED") &&
+    (current === "WATCH" || current === "ON_TRACK")
+  ) {
+    return true;
+  }
+
+  if (current === "WATCH" && isInsideDecisionWindow(input.now, input.decideBy)) {
+    return true;
+  }
+
+  return recommendedChanged;
 }

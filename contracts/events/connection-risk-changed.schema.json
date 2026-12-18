@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fogmode.dev/contracts/events/connection-risk-changed.schema.json",
   "title": "ConnectionRiskChanged",
-  "description": "The detail of a ConnectionRiskChanged event (source fogmode.engine). The engine emits one whenever a trip's alert state changes, whether or not a push is sent.",
+  "description": "The detail of a ConnectionRiskChanged event (source fogmode.engine). The engine emits one whenever a trip's alert state or recommended next train changes, whether or not a push is sent.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -23,6 +23,14 @@
     "now": { "type": "string", "format": "date-time" },
     "previousState": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/alertState" }] },
     "state": { "$ref": "#/$defs/alertState" },
+    "previousRecommendedTrain": {
+      "type": ["string", "null"],
+      "description": "Previous top recommended next train number, or null if none."
+    },
+    "recommendedTrain": {
+      "type": ["string", "null"],
+      "description": "Current top recommended next train number (alternatives[0].trainNumber), or null if none."
+    },
     "missProbability": { "type": "number", "minimum": 0, "maximum": 1 },
     "reason": {
       "type": "string",

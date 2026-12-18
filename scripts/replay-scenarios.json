@@ -1,0 +1,23 @@
+{
+  "_comment": "Placeholder demo replay scenarios matching contracts/examples. Replace trainNumber/startDate with your recorded S3 runs before running against AWS.",
+  "fog-outage": {
+    "description": "Two-train night replay with a 30-minute RailRadar outage window",
+    "runs": [
+      { "trainNumber": "12345", "startDate": "2026-12-18" },
+      { "trainNumber": "67890", "startDate": "2026-12-18" }
+    ],
+    "speed": 120,
+    "fault": {
+      "apiDownFrom": "2026-12-18T21:30:00+05:30",
+      "apiDownUntil": "2026-12-18T22:00:00+05:30"
+    }
+  },
+  "fog-clean": {
+    "description": "Two-train night replay with continuous RailRadar updates (no outage)",
+    "runs": [
+      { "trainNumber": "12345", "startDate": "2026-12-18" },
+      { "trainNumber": "67890", "startDate": "2026-12-18" }
+    ],
+    "speed": 120
+  }
+}

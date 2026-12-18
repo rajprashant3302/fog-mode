@@ -27,4 +27,16 @@ describe("station catalog", () => {
   it("returns nothing for a station without a profile", () => {
     expect(stationProfile("ZZZZ")).toBeUndefined();
   });
+
+  it("loads demo station profiles with explicit assumption markers", () => {
+    for (const code of ["CNB", "CHG"]) {
+      const profile = stationProfile(code);
+      expect(profile).toBeDefined();
+      expect(profile?.assumption).toBe(true);
+      expect(profile?.assumptionNote.toLowerCase()).toContain("assumption");
+      expect(profile?.platformCount).toBeGreaterThan(0);
+      expect(profile?.defaultBridgeMeters).toBeGreaterThan(0);
+      expect(profile?.defaultStairFlights).toBeGreaterThanOrEqual(0);
+    }
+  });
 });

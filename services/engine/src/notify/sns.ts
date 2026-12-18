@@ -6,8 +6,7 @@
  * SMS is left out on purpose: sending SMS in India needs TRAI DLT registration with company
  * documents, which a hackathon team doesn't have.
  */
-import { PublishCommand, type SNSClient } from "@aws-sdk/client-sns";
-import { notImplemented } from "../lib/not-implemented";
+import { PublishCommand, type SNSClient, SubscribeCommand } from "@aws-sdk/client-sns";
 
 export type Channel = "email" | "telegram";
 
@@ -45,10 +44,16 @@ export class UserAlerts {
   }
 
   /** Subscribe an address to one trip's alerts. AWS emails them a confirmation link first. */
-  async subscribeEmail(_tripId: string, _email: string): Promise<void> {
-    // TODO(prashant): SubscribeCommand with Protocol "email" and the FilterPolicy
-    // {"tripId": [tripId], "channel": ["email"]}. Call it on the trip's first evaluation, and
-    // tell the passenger on the verdict page to confirm the email.
-    notImplemented("UserAlerts.subscribeEmail");
+  async subscribeEmail(tripId: string, email: string): Promise<void> {
+    await this.sns.send(
+      new SubscribeCommand({
+        TopicArn: this.topicArn,
+        Protocol: "email",
+        Endpoint: email,
+        Attributes: {
+          FilterPolicy: JSON.stringify({ tripId: [tripId], channel: ["email"] }),
+        },
+      }),
+    );
   }
 }

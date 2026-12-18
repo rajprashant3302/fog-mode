@@ -15,6 +15,8 @@ export interface RiskChange {
   now: Date;
   previousState: AlertState | null;
   state: AlertState;
+  previousRecommendedTrain?: string | null;
+  recommendedTrain?: string | null;
   missProbability: number;
   reason: string;
   decideBy: Date | null;
@@ -23,12 +25,15 @@ export interface RiskChange {
 }
 
 export function connectionRiskChanged(change: RiskChange): ConnectionRiskChanged {
+  const recommendedTrain = change.recommendedTrain ?? change.alternatives[0]?.trainNumber ?? null;
   return {
     schemaVersion: SCHEMA_VERSION,
     tripId: change.tripId,
     now: toIstIso(change.now),
     previousState: change.previousState,
     state: change.state,
+    previousRecommendedTrain: change.previousRecommendedTrain ?? null,
+    recommendedTrain,
     missProbability: Math.round(change.missProbability * 10_000) / 10_000,
     reason: change.reason,
     decideBy: change.decideBy ? toIstIso(change.decideBy) : null,

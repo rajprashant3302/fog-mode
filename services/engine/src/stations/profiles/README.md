@@ -10,5 +10,16 @@ Data the engine ships with, imported by `src/stations/catalog.ts` so esbuild bun
   footbridges are, so `src/model/transfer.ts` can work out walking distances between platforms.
   Import each new file in `catalog.ts`.
 
-Add a profile for every change station used in the demo, and document the format here once you
-settle on it.
+Add a profile for every change station used in the demo, using this format (marking unmeasured
+values explicitly as assumptions):
+
+```json
+{
+  "code": "CNB",
+  "assumption": true,
+  "assumptionNote": "Unmeasured assumption note",
+  "platformCount": 10,
+  "defaultBridgeMeters": 75,
+  "defaultStairFlights": 2
+}
+```

@@ -4,6 +4,8 @@
   "now": "2026-12-18T21:04:00+05:30",
   "previousState": "WATCH",
   "state": "AT_RISK",
+  "previousRecommendedTrain": null,
+  "recommendedTrain": "54321",
   "missProbability": 0.62,
   "reason": "Your first train lost 25 minutes in the last hour; your connection leaves on time.",
   "decideBy": "2026-12-18T21:45:00+05:30",

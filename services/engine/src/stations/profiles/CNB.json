@@ -1,0 +1,11 @@
+{
+  "code": "CNB",
+  "assumption": true,
+  "assumptionNote": "ALL NUMBERS ARE UNMEASURED ASSUMPTIONS for the demo trip placeholder change station (CNB from TripEntryPage). Replace with measured values before production use.",
+  "platformCount": 10,
+  "platformCount_assumption": "Assumed 10 platforms (large junction band).",
+  "defaultBridgeMeters": 75,
+  "defaultBridgeMeters_assumption": "Assumed 75 m footbridge walk between different platforms.",
+  "defaultStairFlights": 2,
+  "defaultStairFlights_assumption": "Assumed 2 stair flights (1 up, 1 down) between different platforms."
+}
