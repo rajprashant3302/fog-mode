@@ -94,7 +94,34 @@ npm run check
 ## Deploy
 
 See [docs/runbook.md](docs/runbook.md). In short: store the RailRadar key in SSM, then run
-`./scripts/deploy.ps1`.
+`./scripts/deploy.ps1` (or `./scripts/deploy.sh` on macOS/Linux).
+
+## Run the demo
+
+1. **Store secrets once per stage** in AWS SSM Parameter Store (SecureString): `/fogmode/dev/railradar-api-key` and (if using Telegram) `/fogmode/dev/telegram-bot-token`.
+2. **Deploy all stacks and host the web app:**
+   - Run `./scripts/deploy.sh` (or `./scripts/deploy.ps1` on Windows) to deploy `shared`, `ingest`, and `engine`.
+   - Deploy `web/` via AWS Amplify with `VITE_API_BASE_URL` set to the `ingest` stack's `TripsApiUrl` output (or run locally with `npm run dev -w @fogmode/web`).
+3. **Create the demo trip & confirm email:**
+   - Open the web app, enter both train legs, change station, passenger profile, and your email address, then submit.
+   - Note the trip ID from the `/trips/<tripId>` URL.
+   - Open your inbox and click the **AWS SNS subscription confirmation link** (alerts will not arrive by email until you confirm).
+4. **Ensure recorded runs are in S3** (`fogmode-<stage>-recordings` bucket) and match the `runs` listed in `scripts/replay-scenarios.json`.
+5. **Start the replay (with outage window):**
+
+   ```bash
+   npm run replay -- fog-outage --trip-id <tripId> --web-url <your-web-url>
+   ```
+
+   Or override the outage timestamps directly:
+
+   ```bash
+   npm run replay -- fog-clean --trip-id <tripId> --outage 2026-12-18T21:30:00+05:30/2026-12-18T22:00:00+05:30
+   ```
+6. **Watch the verdict & outage recovery:**
+   - Keep the printed `<web-url>/trips/<tripId>` page open as `VerdictPage` refreshes every 15s (or scrub the snapshot timeline slider).
+   - During the `fault` window, the source label switches to `Stale`, the arrival window widens, and you can tap **Share phone GPS** to submit a live phone fix.
+   - When the risk engine crosses into `AT_RISK` or `LIKELY_MISSED` (or changes `recommendedTrain`), your confirmed email receives the alert with the next scheduled options and `decideBy` time.
 
 ## Working agreement
 

@@ -1,0 +1,11 @@
+{
+  "code": "CHG",
+  "assumption": true,
+  "assumptionNote": "ALL NUMBERS ARE UNMEASURED ASSUMPTIONS for the synthetic contract example change station (CHG). Not a real station.",
+  "platformCount": 6,
+  "platformCount_assumption": "Assumed 6 platforms matching contracts/examples/trip.with-verdict.json.",
+  "defaultBridgeMeters": 60,
+  "defaultBridgeMeters_assumption": "Assumed 60 m footbridge walk between different platforms.",
+  "defaultStairFlights": 2,
+  "defaultStairFlights_assumption": "Assumed 2 stair flights (1 up, 1 down) between different platforms."
+}

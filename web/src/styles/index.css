@@ -1,25 +1,81 @@
 @import "tailwindcss";
 
-/* Fog Mode's design tokens. Use them as utilities: bg-brand, text-muted, border-line, bg-risk-soft. */
-@theme {
+/* Fog Mode's design tokens (light and dark). */
+:root {
+  --fm-ink: #17202a;
+  --fm-muted: #525d6b;
+  --fm-surface: #ffffff;
+  --fm-canvas: #f3f5f7;
+  --fm-line: #d5dbe1;
+  --fm-brand: #1f4e79;
+
+  --fm-ok: #1e6b3a;
+  --fm-ok-soft: #dcefe2;
+  --fm-watch: #7a5a00;
+  --fm-watch-soft: #f6ecc9;
+  --fm-risk: #a33a00;
+  --fm-risk-soft: #f8dfcf;
+  --fm-missed: #8f1d1d;
+  --fm-missed-soft: #f4d4d4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --fm-ink: #ecf2f8;
+    --fm-muted: #9aa7b8;
+    --fm-surface: #151c24;
+    --fm-canvas: #0d1218;
+    --fm-line: #273241;
+    --fm-brand: #5aa2e6;
+
+    --fm-ok: #6ee09a;
+    --fm-ok-soft: #123320;
+    --fm-watch: #f2cb57;
+    --fm-watch-soft: #352a08;
+    --fm-risk: #ff9c66;
+    --fm-risk-soft: #3b1c0b;
+    --fm-missed: #f58a8a;
+    --fm-missed-soft: #3b1316;
+  }
+}
+
+:root.dark {
+  --fm-ink: #ecf2f8;
+  --fm-muted: #9aa7b8;
+  --fm-surface: #151c24;
+  --fm-canvas: #0d1218;
+  --fm-line: #273241;
+  --fm-brand: #5aa2e6;
+
+  --fm-ok: #6ee09a;
+  --fm-ok-soft: #123320;
+  --fm-watch: #f2cb57;
+  --fm-watch-soft: #352a08;
+  --fm-risk: #ff9c66;
+  --fm-risk-soft: #3b1c0b;
+  --fm-missed: #f58a8a;
+  --fm-missed-soft: #3b1316;
+}
+
+@theme inline {
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
-  --color-ink: #17202a;
-  --color-muted: #5b6573;
-  --color-surface: #ffffff;
-  --color-canvas: #f3f5f7;
-  --color-line: #d5dbe1;
-  --color-brand: #1f4e79;
+  --color-ink: var(--fm-ink);
+  --color-muted: var(--fm-muted);
+  --color-surface: var(--fm-surface);
+  --color-canvas: var(--fm-canvas);
+  --color-line: var(--fm-line);
+  --color-brand: var(--fm-brand);
 
   /* Alert states: the strong colour for text, the soft one for backgrounds. */
-  --color-ok: #1e6b3a;
-  --color-ok-soft: #dcefe2;
-  --color-watch: #7a5a00;
-  --color-watch-soft: #f6ecc9;
-  --color-risk: #a33a00;
-  --color-risk-soft: #f8dfcf;
-  --color-missed: #8f1d1d;
-  --color-missed-soft: #f4d4d4;
+  --color-ok: var(--fm-ok);
+  --color-ok-soft: var(--fm-ok-soft);
+  --color-watch: var(--fm-watch);
+  --color-watch-soft: var(--fm-watch-soft);
+  --color-risk: var(--fm-risk);
+  --color-risk-soft: var(--fm-risk-soft);
+  --color-missed: var(--fm-missed);
+  --color-missed-soft: var(--fm-missed-soft);
 }
 
 @layer base {

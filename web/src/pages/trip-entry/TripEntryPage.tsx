@@ -36,6 +36,8 @@ const PERSON_FACTORS: { value: PersonFactor; label: string }[] = [
 
 const STATION_CODE = /^[A-Z0-9]{1,10}$/;
 const TRAIN_NUMBER = /^[0-9A-Za-z _/-]{1,20}$/;
+const TELEGRAM_CHAT_ID = /^-?\d+$/;
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // The change station is typed once, as the first train's destination.
 const FIELD_ALIASES: Record<string, string> = {
@@ -99,6 +101,12 @@ function check(request: CreateTripRequest): Errors {
   }
   if (request.legs[1].toStation && request.legs[1].toStation === request.changeStation) {
     errors["legs[1].toStation"] = "Your destination must differ from where you change";
+  }
+  if (!request.contact.email || !EMAIL_SHAPE.test(request.contact.email)) {
+    errors["contact.email"] = "Enter your email address for connection alerts";
+  }
+  if (request.contact.telegramChatId && !TELEGRAM_CHAT_ID.test(request.contact.telegramChatId)) {
+    errors["contact.telegramChatId"] = "A Telegram chat ID is a number";
   }
   return errors;
 }
@@ -277,21 +285,33 @@ export function TripEntryPage() {
           </label>
           <Field
             field="contact.email"
-            label="Email for alerts (optional)"
+            label="Email for alerts"
             type="email"
+            required
             autoComplete="email"
+            hint="AWS will send a confirmation email that you must accept before alerts arrive."
             error={errors["contact.email"]}
             value={email}
             onValue={setEmail}
           />
-          <Field
-            field="contact.telegramChatId"
-            label="Telegram chat ID (optional)"
-            inputMode="numeric"
-            error={errors["contact.telegramChatId"]}
-            value={telegramChatId}
-            onValue={setTelegramChatId}
-          />
+          <details className="rounded-lg border border-line bg-canvas p-3">
+            <summary className="cursor-pointer text-sm font-medium text-ink">
+              Also get alerts on Telegram (optional)
+            </summary>
+            <div className="mt-3 space-y-2">
+              <p className="text-xs text-muted">
+                Open the bot, press Start, and the bot replies with your chat ID.
+              </p>
+              <Field
+                field="contact.telegramChatId"
+                label="Telegram chat ID"
+                inputMode="numeric"
+                error={errors["contact.telegramChatId"]}
+                value={telegramChatId}
+                onValue={setTelegramChatId}
+              />
+            </div>
+          </details>
         </fieldset>
 
         {formError && (

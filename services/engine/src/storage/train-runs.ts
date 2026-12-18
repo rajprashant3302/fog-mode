@@ -5,6 +5,18 @@
  *   pk=RUN#<runId>  sk=WATCH#<tripId>   one per trip watching the run
  */
 import { type DynamoDBDocumentClient, GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import type { TrainRunUpdated } from "@fogmode/contracts";
+
+/**
+ * Subset of ingest's RunState stored on the TrainRuns STATE item.
+ * Kept local to engine for now; ask Mrinal to move this shape into @fogmode/contracts.
+ */
+export interface TrainRunStateRecord {
+  runId: string;
+  trainNumber: string;
+  startDate: string;
+  lastUpdate: TrainRunUpdated | null;
+}
 
 export class TrainRunsReader {
   constructor(
@@ -25,11 +37,11 @@ export class TrainRunsReader {
     return (response.Items ?? []).map((item) => String(item.tripId));
   }
 
-  /** The run's latest state, for evaluating a trip on a TripTick. */
-  async getState(runId: string): Promise<Record<string, unknown> | undefined> {
+  /** The run's latest state, for evaluating a trip on a TripTick. Null lastUpdate means no data yet. */
+  async getState(runId: string): Promise<TrainRunStateRecord | undefined> {
     const response = await this.db.send(
       new GetCommand({ TableName: this.tableName, Key: { pk: `RUN#${runId}`, sk: "STATE" } }),
     );
-    return response.Item;
+    return response.Item as TrainRunStateRecord | undefined;
   }
 }

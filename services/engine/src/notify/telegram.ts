@@ -4,6 +4,12 @@ export const TELEGRAM_API = "https://api.telegram.org";
 
 export class TelegramError extends Error {
   override name = "TelegramError";
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
 }
 
 /** Send plain text. Errors never include the bot token. */
@@ -26,5 +32,7 @@ export async function sendTelegramMessage(
       `Telegram unreachable: ${error instanceof Error ? error.name : "error"}`,
     );
   }
-  if (!response.ok) throw new TelegramError(`Telegram answered HTTP ${response.status}`);
+  if (!response.ok) {
+    throw new TelegramError(`Telegram answered HTTP ${response.status}`, response.status);
+  }
 }

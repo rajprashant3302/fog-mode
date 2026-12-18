@@ -11,15 +11,15 @@ import { baseTransferMinutes, fallbackTransferMinutes } from "../../src/model/tr
 
 describe("transfer time T", () => {
   // 216 m at 1.2 m/s is 3 min, plus 2 flights of 30 s is 4 min, plus 2 min fixed.
-  it.fails("follows the formula for a light traveller", () => {
+  it("follows the formula for a light traveller", () => {
     expect(baseTransferMinutes(216, 2, "light")).toBeCloseTo(6, 5);
   });
 
-  it.fails("scales the moving part for luggage", () => {
+  it("scales the moving part for luggage", () => {
     expect(baseTransferMinutes(216, 2, "luggage")).toBeCloseTo(4 * 1.3 + 2, 5);
   });
 
-  it.fails.each([
+  it.each([
     [3, 8],
     [6, 12],
     [12, 20],
@@ -29,7 +29,7 @@ describe("transfer time T", () => {
 });
 
 describe("alert states", () => {
-  it.fails.each<[AlertState, number, boolean, AlertState]>([
+  it.each<[AlertState, number, boolean, AlertState]>([
     ["ON_TRACK", 0.25, false, "WATCH"],
     ["WATCH", 0.55, false, "WATCH"],
     ["WATCH", 0.55, true, "AT_RISK"],
@@ -42,7 +42,7 @@ describe("alert states", () => {
 });
 
 describe("P_miss", () => {
-  it.fails("is the share of negative slack", () => {
+  it("is the share of negative slack", () => {
     expect(missProbability([-3, -1, 0, 2, 5])).toBeCloseTo(0.4, 10);
   });
 });
