@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+/* Fog Mode's design tokens. Use them as utilities: bg-brand, text-muted, border-line, bg-risk-soft. */
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --color-ink: #17202a;
+  --color-muted: #5b6573;
+  --color-surface: #ffffff;
+  --color-canvas: #f3f5f7;
+  --color-line: #d5dbe1;
+  --color-brand: #1f4e79;
+
+  /* Alert states: the strong colour for text, the soft one for backgrounds. */
+  --color-ok: #1e6b3a;
+  --color-ok-soft: #dcefe2;
+  --color-watch: #7a5a00;
+  --color-watch-soft: #f6ecc9;
+  --color-risk: #a33a00;
+  --color-risk-soft: #f8dfcf;
+  --color-missed: #8f1d1d;
+  --color-missed-soft: #f4d4d4;
+}
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+}

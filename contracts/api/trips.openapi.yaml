@@ -36,6 +36,8 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
   /trips/{tripId}:
     parameters:
       - $ref: "#/components/parameters/TripId"
@@ -76,8 +78,18 @@ paths:
               $ref: "#/components/schemas/LocationFix"
       responses:
         "202":
-          description: Accepted
+          description: Accepted. The body says what the engine was told.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocationAccepted"
+        "400":
+          $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
 components:
   parameters:
@@ -153,6 +165,21 @@ components:
         observedAt:
           type: string
           format: date-time
+    LocationAccepted:
+      type: object
+      required: [source, lastStation, delayMinutes]
+      properties:
+        source:
+          enum: [live, stale, phone, schedule]
+        lastStation:
+          type: [object, "null"]
+          properties:
+            code:
+              type: string
+            sequence:
+              type: integer
+        delayMinutes:
+          type: [integer, "null"]
     Error:
       type: object
       required: [error]
@@ -163,6 +190,18 @@ components:
           properties:
             code:
               type: string
-              examples: [TRAIN_NOT_FOUND, STATION_NOT_ON_ROUTE, TRAIN_NOT_RUNNING]
+              examples:
+                - VALIDATION_ERROR
+                - TRAIN_NOT_FOUND
+                - TRAIN_NOT_RUNNING
+                - STATION_NOT_ON_ROUTE
+                - CONNECTION_IMPOSSIBLE
+                - TRIP_NOT_FOUND
+                - NOT_ON_ROUTE
+                - UPSTREAM_UNAVAILABLE
             message:
               type: string
+              description: Written for the passenger.
+            field:
+              type: string
+              description: The request field at fault, such as legs[1].travelDate.

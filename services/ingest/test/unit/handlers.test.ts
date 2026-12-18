@@ -10,8 +10,13 @@ describe("handlers", () => {
     expect(handlerFiles.sort()).toEqual(["poller.ts", "replayer.ts", "ticker.ts", "trips-api.ts"]);
   });
 
-  it.each(handlerFiles)("%s exports a handler", async (file) => {
-    const module = (await import(new URL(file, handlersDir).href)) as { handler?: unknown };
-    expect(typeof module.handler).toBe("function");
-  });
+  // The first import loads the AWS SDK, which is slow on a cold machine.
+  it.each(handlerFiles)(
+    "%s exports a handler",
+    async (file) => {
+      const module = (await import(new URL(file, handlersDir).href)) as { handler?: unknown };
+      expect(typeof module.handler).toBe("function");
+    },
+    30_000,
+  );
 });

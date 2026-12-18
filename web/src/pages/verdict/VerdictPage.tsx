@@ -51,23 +51,23 @@ export function VerdictPage() {
   // TODO(prashant): design this page: the arrival range against the departure, the decide-by
   // time, and the next trains. Show the source line prominently so people know how fresh it is.
   return (
-    <section>
-      <h1>
+    <section className="space-y-3">
+      <h1 className="text-2xl font-bold">
         {trip.legs[0].trainNumber} → {trip.legs[1].trainNumber} at {trip.changeStation}
       </h1>
       <AlertBadge state={trip.alertState} />
       {verdict ? (
         <>
-          <p className="verdict__chance">
+          <p className="text-2xl font-bold">
             {Math.round(verdict.missProbability * 100)}% chance of missing it
           </p>
           <p>{verdict.reason}</p>
-          <p className="verdict__source">{verdict.sourceLine}</p>
+          <p className="text-sm text-muted">{verdict.sourceLine}</p>
           {verdict.decideBy && <p>Decide by {timeOf(verdict.decideBy)}</p>}
           {verdict.alternatives.length > 0 && (
             <>
-              <h2>If you miss it</h2>
-              <ul>
+              <h2 className="pt-3 text-lg font-semibold">If you miss it</h2>
+              <ul className="list-disc pl-5">
                 {verdict.alternatives.map((alternative) => (
                   <li key={alternative.trainNumber}>
                     {alternative.trainNumber} at {timeOf(alternative.departure)} (
@@ -81,7 +81,7 @@ export function VerdictPage() {
       ) : (
         <p>Working out your first estimate…</p>
       )}
-      {error && <p className="verdict__stale">Couldn't refresh: {error}</p>}
+      {error && <p className="text-sm text-muted">Couldn't refresh: {error}</p>}
     </section>
   );
 }

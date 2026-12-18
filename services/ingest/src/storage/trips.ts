@@ -59,21 +59,36 @@ export class TripsRepository {
     return response.Attributes !== undefined;
   }
 
-  /** Trips the ticker should tick. A scan is fine at hackathon scale. */
-  async openRiskTripIds(): Promise<string[]> {
-    // TODO(mrinal): paginate on LastEvaluatedKey, or add a sparse index if trips grow.
-    const response = await this.db.send(
-      new ScanCommand({
-        TableName: this.tableName,
-        FilterExpression: "alertState IN (:watch, :atRisk, :likelyMissed)",
-        ExpressionAttributeValues: {
-          ":watch": "WATCH",
-          ":atRisk": "AT_RISK",
-          ":likelyMissed": "LIKELY_MISSED",
-        },
-        ProjectionExpression: "tripId",
-      }),
-    );
-    return (response.Items ?? []).map((item) => String(item.tripId));
+  /** Trips with an open risk, and the runs they watch. A scan is fine at hackathon scale. */
+  async openRiskTrips(): Promise<OpenRiskTrip[]> {
+    const trips: OpenRiskTrip[] = [];
+    let startKey: Record<string, unknown> | undefined;
+    do {
+      const response = await this.db.send(
+        new ScanCommand({
+          TableName: this.tableName,
+          FilterExpression: "alertState IN (:watch, :atRisk, :likelyMissed)",
+          ExpressionAttributeValues: {
+            ":watch": "WATCH",
+            ":atRisk": "AT_RISK",
+            ":likelyMissed": "LIKELY_MISSED",
+          },
+          ExpressionAttributeNames: { "#legs": "legs" },
+          ProjectionExpression: "tripId, #legs",
+          ExclusiveStartKey: startKey,
+        }),
+      );
+      for (const item of response.Items ?? []) {
+        const legs = (item.legs ?? []) as Pick<Trip["legs"][number], "runId">[];
+        trips.push({ tripId: String(item.tripId), runIds: legs.map((leg) => leg.runId) });
+      }
+      startKey = response.LastEvaluatedKey;
+    } while (startKey);
+    return trips;
   }
+}
+
+export interface OpenRiskTrip {
+  tripId: string;
+  runIds: string[];
 }

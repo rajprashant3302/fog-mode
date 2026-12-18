@@ -61,7 +61,7 @@ TypeScript everywhere, in one npm workspaces monorepo.
 │       ├── src/...           alternatives, stations, notify, storage, events, lib
 │       ├── test/unit/
 │       └── template.yaml
-├── web/                      @fogmode/web: React + Vite, hosted on Amplify
+├── web/                      @fogmode/web: React + Vite + Tailwind, hosted on Amplify
 │   └── src/pages/            trip-entry (Mrinal), verdict (Prashant)
 ├── infra/shared/             Foundation stack: bus, tables, bucket, SSM parameters
 ├── docs/                     Architecture, decision records, runbook

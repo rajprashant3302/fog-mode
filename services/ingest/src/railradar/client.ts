@@ -6,10 +6,12 @@
  * minute. The poller decides how often to call; this client never retries on its own.
  */
 import { getParameter } from "@aws-lambda-powertools/parameters/ssm";
-import { notImplemented } from "../lib/not-implemented";
 import { RailRadarError } from "./errors";
 
 export type JsonObject = Record<string, unknown>;
+
+// Train numbers can contain spaces and "/", such as "7-SPL 1".
+const enc = encodeURIComponent;
 
 export interface RailRadarClientOptions {
   apiKey: string;
@@ -39,30 +41,34 @@ export class RailRadarClient {
   }
 
   /**
-   * GET /trains/{trainNumber}/live with geometry=true: delayMinutes, lastUpdatedAt, trackingMode,
-   * per-stop actual times and platforms, and exceptions such as cancellations.
+   * GET /trains/{n}/live: delay, lastUpdatedAt, per-stop times and platforms, exceptions.
+   * `startDate` is the day the train leaves its source; omit it to get the current run.
    */
-  async getLive(_trainNumber: string, _startDate: string): Promise<JsonObject> {
-    // TODO(mrinal): confirm the journey date parameter in the RailRadar docs, then call this.get.
-    return notImplemented("RailRadarClient.getLive");
+  getLive(trainNumber: string, startDate?: string): Promise<JsonObject> {
+    return this.get(`/trains/${enc(trainNumber)}/live`, startDate ? { date: startDate } : {});
   }
 
-  /** GET /trains/{trainNumber}/delay: average delay at each stop, from history. */
-  async getDelayProfile(_trainNumber: string): Promise<JsonObject> {
-    return notImplemented("RailRadarClient.getDelayProfile");
+  /** GET /trains/{n}/delay: average delay at each stop, from history. No date parameter. */
+  getDelayProfile(trainNumber: string): Promise<JsonObject> {
+    return this.get(`/trains/${enc(trainNumber)}/delay`);
   }
 
   /**
-   * GET /trains/{trainNumber}/coaches/{stationCode}: platform and coach order. Platform is null at
-   * stations the train passes without stopping, and the order can be reversed at some stations.
+   * GET /trains/{n}/coaches/{station}: platform and coach order at that station, already turned
+   * round where the engine reverses. Platform is null where the train doesn't stop.
    */
-  async getCoachPosition(_trainNumber: string, _stationCode: string): Promise<JsonObject> {
-    return notImplemented("RailRadarClient.getCoachPosition");
+  getCoachPosition(trainNumber: string, stationCode: string): Promise<JsonObject> {
+    return this.get(`/trains/${enc(trainNumber)}/coaches/${enc(stationCode)}`);
   }
 
-  /** GET /trains/between/{from}/{to}: scheduled trains, for the next-train list. */
-  async getTrainsBetween(_fromCode: string, _toCode: string): Promise<JsonObject> {
-    return notImplemented("RailRadarClient.getTrainsBetween");
+  /** GET /trains/between/{from}/{to}: direct trains, on the date they leave `from`. */
+  getTrainsBetween(fromCode: string, toCode: string, date: string): Promise<JsonObject> {
+    return this.get(`/trains/between/${enc(fromCode)}/${enc(toCode)}`, { date });
+  }
+
+  /** GET /trains/{n}/route: track geometry (GeoJSON, [lng, lat]) and station coordinates. */
+  getRoute(trainNumber: string): Promise<JsonObject> {
+    return this.get(`/trains/${enc(trainNumber)}/route`, { format: "geojson", stops: "true" });
   }
 
   /** GET a path and return the JSON body, or throw RailRadarError. Never logs the key. */

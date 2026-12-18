@@ -8,7 +8,13 @@
 import type { AlertState } from "./generated/connection-risk-changed";
 import type { Trip } from "./generated/trip";
 
-export type { ApiErrorBody, CreateTripLeg, CreateTripRequest, LocationFix } from "./api";
+export type {
+  ApiErrorBody,
+  CreateTripLeg,
+  CreateTripRequest,
+  LocationAccepted,
+  LocationFix,
+} from "./api";
 export type {
   AlertState,
   Alternative,

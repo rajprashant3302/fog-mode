@@ -46,9 +46,21 @@ engine's side. TTL removes trips a day after the journey.
 **TrainRuns** (`pk`, `sk`): per run (`<trainNumber>#<startDate>`), a `STATE` item with the latest
 data and polling schedule, and one `WATCH#<tripId>` item per trip watching it. The sparse
 `due-polls` index (`pollStatus`, `nextPollAt`) lets the poller find due runs in one query.
+`STATE.lastUpdate` is the last `TrainRunUpdated` sent for the run, exactly as sent: the engine
+reads it when a `TripTick` arrives, so it parses one shape for both events. The shape of the rest
+of the item belongs to ingest (`services/ingest/src/runs/state.ts`).
 
 **Recordings** (S3): `raw/<trainNumber>/<startDate>/<fetchedAt>.json`, every response and error,
-kept 90 days. Replays read from here.
+including polls skipped while RailRadar was down, kept 90 days. Replays read from here.
+`routes/<trainNumber>.json` caches each train's route shape for snapping phone fixes.
+
+## Polling
+
+A run is polled while a trip watches it, more often as it nears the change station: hourly when
+more than six hours away, then every 20 and 10 minutes, and every 3 minutes in the last 45. It
+stops 90 minutes after the connection time (delay included) or when the run ends. The ticker
+ticks a trip only while one of its runs is still polled, so a replayed night never gets real-time
+ticks.
 
 ## Model
 

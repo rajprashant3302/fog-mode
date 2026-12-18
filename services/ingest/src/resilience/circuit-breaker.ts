@@ -11,8 +11,6 @@
  * The poller loads the state from the TrainRuns table (CIRCUIT_PK, STATE_SK) at the start of a
  * run and saves it at the end, so a cold start does not forget an outage.
  */
-import { notImplemented } from "../lib/not-implemented";
-
 export const FAILURE_THRESHOLD = 5;
 export const OPEN_MS = 120_000;
 
@@ -24,27 +22,42 @@ export interface CircuitSnapshot {
   openedAt: string | null;
 }
 
+export const CLOSED_CIRCUIT: CircuitSnapshot = {
+  state: "CLOSED",
+  consecutiveFailures: 0,
+  openedAt: null,
+};
+
 export class CircuitBreaker {
-  constructor(
-    private snapshot: CircuitSnapshot = { state: "CLOSED", consecutiveFailures: 0, openedAt: null },
-  ) {}
+  private snapshot: CircuitSnapshot;
+
+  constructor(snapshot: CircuitSnapshot = CLOSED_CIRCUIT) {
+    this.snapshot = { ...snapshot };
+  }
 
   toJSON(): CircuitSnapshot {
     return { ...this.snapshot };
   }
 
   /** Whether the poller may call RailRadar now. May move OPEN to HALF_OPEN. */
-  allowsCall(_now: Date): boolean {
-    // TODO(mrinal): the transitions in the header comment.
-    return notImplemented("CircuitBreaker.allowsCall");
+  allowsCall(now: Date): boolean {
+    if (this.snapshot.state !== "OPEN") return true;
+    const openedAt = this.snapshot.openedAt ? Date.parse(this.snapshot.openedAt) : 0;
+    if (now.getTime() - openedAt < OPEN_MS) return false;
+    this.snapshot = { ...this.snapshot, state: "HALF_OPEN" };
+    return true;
   }
 
   recordSuccess(): void {
-    notImplemented("CircuitBreaker.recordSuccess");
+    this.snapshot = { ...CLOSED_CIRCUIT };
   }
 
   /** Count a failure whose action is "retry" or "fatal". no_data and bad_input don't count. */
-  recordFailure(_now: Date): void {
-    notImplemented("CircuitBreaker.recordFailure");
+  recordFailure(now: Date): void {
+    const consecutiveFailures = this.snapshot.consecutiveFailures + 1;
+    const trips = this.snapshot.state === "HALF_OPEN" || consecutiveFailures >= FAILURE_THRESHOLD;
+    this.snapshot = trips
+      ? { state: "OPEN", consecutiveFailures, openedAt: now.toISOString() }
+      : { ...this.snapshot, consecutiveFailures };
   }
 }

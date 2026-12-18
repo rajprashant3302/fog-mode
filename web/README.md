@@ -1,6 +1,6 @@
 # Web app (`@fogmode/web`)
 
-React + Vite + TypeScript, hosted on Amplify (`amplify.yml` at the repository root).
+React + Vite + TypeScript + Tailwind CSS v4, hosted on Amplify (`amplify.yml` at the repository root).
 
 ```text
 src/
@@ -10,8 +10,14 @@ src/
 │   └── verdict/      The live verdict for one trip (Prashant)
 ├── components/   Shared pieces, such as the alert badge
 ├── lib/api.ts    Typed client for the trips API; pages never call fetch directly
-└── styles/       Global CSS and design tokens
+└── styles/       index.css: the Tailwind entry and design tokens (@theme)
 ```
+
+## Styling
+
+Tailwind utilities only: no hand-written CSS files. The colours are tokens in
+`src/styles/index.css`, used as `bg-brand`, `text-muted`, `border-line`, and `text-risk` /
+`bg-risk-soft` for alert states. Add a token there rather than a one-off hex value.
 
 ## Develop
 

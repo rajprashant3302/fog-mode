@@ -20,3 +20,34 @@ export function parseIso(value: string): Date {
 export function minutesBetween(earlier: Date, later: Date): number {
   return (later.getTime() - earlier.getTime()) / 60_000;
 }
+
+export const addMinutes = (moment: Date, minutes: number) =>
+  new Date(moment.getTime() + minutes * 60_000);
+
+/** True for a real calendar date written as YYYY-MM-DD. */
+export function isDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && addDays(value, 0) === value;
+}
+
+/** Add whole days to a YYYY-MM-DD date. */
+export function addDays(date: string, days: number): string {
+  const moment = new Date(`${date}T00:00:00Z`);
+  moment.setUTCDate(moment.getUTCDate() + days);
+  return Number.isNaN(moment.getTime()) ? "" : moment.toISOString().slice(0, 10);
+}
+
+/** The IST calendar date of a moment. */
+export const istDate = (moment: Date) => toIstIso(moment).slice(0, 10);
+
+/** A wall-clock time ("HH:MM") in IST on a date. */
+export const istAt = (date: string, time: string) => parseIso(`${date}T${time}:00+05:30`);
+
+/** Normalise any ISO time with an offset to IST, or null when it isn't one. */
+export function toIstIsoOrNull(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    return toIstIso(parseIso(value));
+  } catch {
+    return null;
+  }
+}

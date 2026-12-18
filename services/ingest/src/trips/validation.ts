@@ -1,0 +1,158 @@
+/**
+ * Check request bodies of the trips API (contracts/api/trips.openapi.yaml) before any work is
+ * done. Each failure names the field, so the form can show the message next to it.
+ */
+import type {
+  CreateTripLeg,
+  CreateTripRequest,
+  LocationFix,
+  PersonFactor,
+} from "@fogmode/contracts";
+import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import { isDate, parseIso } from "../lib/clock";
+import { ApiError } from "./errors";
+
+const TRAIN_NUMBER = /^[0-9A-Za-z _/-]{1,20}$/;
+const STATION_CODE = /^[A-Z0-9]{1,10}$/;
+const COACH = /^[A-Z0-9]{1,6}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const TELEGRAM_CHAT_ID = /^-?\d{1,20}$/;
+const TRIP_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const PERSON_FACTORS: readonly PersonFactor[] = ["light", "luggage", "elderly", "wheelchair"];
+
+const invalid = (field: string, message: string) =>
+  new ApiError(400, "VALIDATION_ERROR", message, field);
+
+type Fields = Record<string, unknown>;
+
+function fields(value: unknown, field: string): Fields {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw invalid(field, `${field} must be an object`);
+  }
+  return value as Fields;
+}
+
+function text(value: unknown, field: string, label: string): string {
+  if (typeof value !== "string" || value.trim() === "") throw invalid(field, `Enter the ${label}`);
+  return value.trim();
+}
+
+function optionalText(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+function stationCode(value: unknown, field: string, label: string): string {
+  const station = text(value, field, label).toUpperCase();
+  if (!STATION_CODE.test(station))
+    throw invalid(field, `Use the station code for the ${label}, such as NDLS`);
+  return station;
+}
+
+function number(value: unknown, field: string, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw invalid(field, `${field} must be a number from ${min} to ${max}`);
+  }
+  return value;
+}
+
+export function parseJsonBody(event: APIGatewayProxyEventV2): unknown {
+  const raw = event.isBase64Encoded
+    ? Buffer.from(event.body ?? "", "base64").toString("utf8")
+    : (event.body ?? "");
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new ApiError(400, "INVALID_JSON", "The request body must be JSON");
+  }
+}
+
+export function tripIdOf(event: APIGatewayProxyEventV2): string {
+  const tripId = event.pathParameters?.tripId ?? "";
+  if (!TRIP_ID.test(tripId)) throw new ApiError(404, "TRIP_NOT_FOUND", "No such trip");
+  return tripId;
+}
+
+function parseLeg(value: unknown, index: 0 | 1): CreateTripLeg {
+  const field = `legs[${index}]`;
+  const leg = fields(value, field);
+  const which = index === 0 ? "first train" : "second train";
+
+  const trainNumber = text(leg.trainNumber, `${field}.trainNumber`, `${which}'s number`);
+  if (!TRAIN_NUMBER.test(trainNumber)) {
+    throw invalid(`${field}.trainNumber`, `The ${which}'s number looks wrong`);
+  }
+  const travelDate = text(leg.travelDate, `${field}.travelDate`, `${which}'s date`);
+  if (!isDate(travelDate))
+    throw invalid(`${field}.travelDate`, `The ${which}'s date must be YYYY-MM-DD`);
+
+  const coach = optionalText(leg.coach)?.toUpperCase() ?? null;
+  if (coach && !COACH.test(coach))
+    throw invalid(`${field}.coach`, "Use the coach code from the ticket, such as B3");
+
+  return {
+    trainNumber: trainNumber.toUpperCase(),
+    fromStation: stationCode(
+      leg.fromStation,
+      `${field}.fromStation`,
+      `${which}'s boarding station`,
+    ),
+    toStation: stationCode(leg.toStation, `${field}.toStation`, `${which}'s destination`),
+    travelDate,
+    coach,
+  };
+}
+
+export function parseCreateTripRequest(body: unknown): CreateTripRequest {
+  const request = fields(body, "body");
+  if (!Array.isArray(request.legs) || request.legs.length !== 2) {
+    throw invalid("legs", "Enter both trains");
+  }
+  const legs: [CreateTripLeg, CreateTripLeg] = [
+    parseLeg(request.legs[0], 0),
+    parseLeg(request.legs[1], 1),
+  ];
+  const changeStation = stationCode(request.changeStation, "changeStation", "change station");
+
+  if (legs[0].toStation !== changeStation) {
+    throw invalid("legs[0].toStation", "The first train must end where you change trains");
+  }
+  if (legs[1].fromStation !== changeStation) {
+    throw invalid("legs[1].fromStation", "The second train must start where you change trains");
+  }
+  if (legs[0].fromStation === changeStation || legs[1].toStation === changeStation) {
+    throw invalid("changeStation", "The change station must be between your start and destination");
+  }
+
+  const personFactor = request.personFactor as PersonFactor;
+  if (!PERSON_FACTORS.includes(personFactor)) {
+    throw invalid("personFactor", "Choose how quickly you can change trains");
+  }
+
+  const contact = request.contact === undefined ? {} : fields(request.contact, "contact");
+  const email = optionalText(contact.email);
+  if (email && (email.length > 254 || !EMAIL.test(email))) {
+    throw invalid("contact.email", "Check the email address");
+  }
+  const telegramChatId = optionalText(contact.telegramChatId);
+  if (telegramChatId && !TELEGRAM_CHAT_ID.test(telegramChatId)) {
+    throw invalid("contact.telegramChatId", "A Telegram chat ID is a number");
+  }
+
+  return { legs, changeStation, personFactor, contact: { email, telegramChatId } };
+}
+
+export function parseLocationFix(body: unknown): LocationFix {
+  const fix = fields(body, "body");
+  const observedAt = text(fix.observedAt, "observedAt", "time of the fix");
+  try {
+    parseIso(observedAt);
+  } catch {
+    throw invalid("observedAt", "observedAt must be an ISO 8601 time with an offset");
+  }
+  return {
+    latitude: number(fix.latitude, "latitude", -90, 90),
+    longitude: number(fix.longitude, "longitude", -180, 180),
+    accuracyMeters: number(fix.accuracyMeters, "accuracyMeters", 0, 100_000),
+    observedAt,
+  };
+}

@@ -67,6 +67,12 @@ aws lambda invoke --function-name fogmode-dev-replayer --cli-binary-format raw-i
 `replay.json` format: see the header of `services/ingest/src/handlers/replayer.ts`. Add a `fault`
 window to show the outage handling in the demo.
 
+- Create the demo trip first (on the web app, for the recorded date), so the replay has a trip to
+  update. Its runs stop being polled once their connection time has passed.
+- Runs the poller is still polling live are skipped, and listed in `skippedRuns`.
+- At `"speed": 120` a 6-hour night takes 3 minutes. If the result says `"finished": false`,
+  invoke again with `"from"` set to its `resumeFrom`.
+
 ## Watch it
 
 ```powershell

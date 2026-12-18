@@ -116,6 +116,8 @@ Resources:
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref TripsTableName
+        - DynamoDBReadPolicy:
+            TableName: !Ref TrainRunsTableName
         - EventBridgePutEventsPolicy:
             EventBusName: !Ref EventBusName
 
@@ -131,6 +133,8 @@ Resources:
       Policies:
         - S3ReadPolicy:
             BucketName: !Ref RecordingsBucketName
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TrainRunsTableName
         - EventBridgePutEventsPolicy:
             EventBusName: !Ref EventBusName
 
@@ -151,6 +155,8 @@ Resources:
       FunctionName: !Sub fogmode-${Stage}-trips-api
       Description: Creates, reads and deletes trips; accepts phone location fixes.
       CodeUri: dist/trips-api/
+      # Creating a trip makes up to a dozen RailRadar calls.
+      Timeout: 29
       Events:
         CreateTrip:
           Type: HttpApi
@@ -183,6 +189,10 @@ Resources:
             TableName: !Ref TrainRunsTableName
         - EventBridgePutEventsPolicy:
             EventBusName: !Ref EventBusName
+        - S3ReadPolicy:
+            BucketName: !Ref RecordingsBucketName
+        - S3WritePolicy:
+            BucketName: !Ref RecordingsBucketName
         - SSMParameterReadPolicy:
             ParameterName: !Sub fogmode/${Stage}/railradar-api-key
 

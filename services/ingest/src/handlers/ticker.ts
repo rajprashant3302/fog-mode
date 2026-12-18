@@ -11,13 +11,14 @@ import { logMetrics } from "@aws-lambda-powertools/metrics/middleware";
 import { captureLambdaHandler } from "@aws-lambda-powertools/tracer/middleware";
 import middy from "@middy/core";
 import { logger, metrics, tracer } from "../lib/observability";
-import type { ScheduledInput } from "./poller";
+import { getServices } from "../lib/services";
+import { tickOpenRiskTrips } from "../runs/tick";
+import { type ScheduledInput, scheduledNow } from "./poller";
 
-async function tick(_input: ScheduledInput): Promise<{ ticked: number }> {
-  // TODO(mrinal): TripsRepository.openRiskTripIds(), then EventPublisher.publish(
-  // DETAIL_TYPE.tripTick, ids.map((id) => tripTick(id, now))) with now = input.scheduledTime.
-  logger.warn("Ticker is not implemented yet");
-  return { ticked: 0 };
+async function tick(input: ScheduledInput): Promise<{ ticked: number; skipped: number }> {
+  const result = await tickOpenRiskTrips(getServices(), scheduledNow(input));
+  logger.info("Ticked trips", result);
+  return result;
 }
 
 export const handler = middy(tick)

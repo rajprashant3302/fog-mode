@@ -10,7 +10,6 @@
  * data live because the last poll happened to succeed.
  */
 import type { TrainRunUpdated } from "@fogmode/contracts";
-import { notImplemented } from "../lib/not-implemented";
 
 export type Source = TrainRunUpdated["source"];
 
@@ -24,7 +23,9 @@ export interface SourceInput {
   fromPhone?: boolean;
 }
 
-export function classifySource(_input: SourceInput): Source {
-  // TODO(mrinal): the rules in the header comment.
-  return notImplemented("classifySource");
+export function classifySource({ observedAt, now, pollFailed, fromPhone }: SourceInput): Source {
+  if (observedAt === null) return "schedule";
+  if (now.getTime() - observedAt.getTime() > STALE_AFTER_MS) return "stale";
+  if (fromPhone) return "phone";
+  return pollFailed ? "stale" : "live";
 }
