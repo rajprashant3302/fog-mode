@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fogmode.dev/contracts/data/trip.schema.json",
+  "title": "Trip",
+  "description": "An item in the Trips table, and the body the trips API returns. Ingest creates the trip and owns every field except verdict, alertState and pushCount, which only the engine writes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "tripId",
+    "createdAt",
+    "expiresAt",
+    "contact",
+    "personFactor",
+    "legs",
+    "changeStation",
+    "reference",
+    "verdict",
+    "alertState",
+    "pushCount"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "tripId": { "type": "string", "minLength": 1 },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "expiresAt": {
+      "type": "integer",
+      "description": "Epoch seconds. DynamoDB TTL removes the trip a day after the second leg arrives."
+    },
+    "contact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["email", "telegramChatId"],
+      "properties": {
+        "email": { "type": ["string", "null"], "format": "email" },
+        "telegramChatId": { "type": ["string", "null"] }
+      }
+    },
+    "personFactor": {
+      "enum": ["light", "luggage", "elderly", "wheelchair"],
+      "description": "How quickly the person can change trains. Feeds the T model."
+    },
+    "legs": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "$ref": "#/$defs/leg" },
+      "description": "Leg 1 then leg 2."
+    },
+    "changeStation": { "$ref": "#/$defs/stationCode" },
+    "reference": {
+      "$ref": "#/$defs/reference",
+      "description": "Owned by ingest. Fetched from RailRadar when the trip is created, so the engine never calls RailRadar."
+    },
+    "verdict": {
+      "description": "Owned by the engine. Null until the first evaluation.",
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/verdict" }]
+    },
+    "alertState": {
+      "description": "Owned by the engine.",
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/alertState" }]
+    },
+    "pushCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Owned by the engine. At most four pushes per trip."
+    }
+  },
+  "$defs": {
+    "stationCode": { "type": "string", "minLength": 1, "maxLength": 10 },
+    "alertState": {
+      "enum": ["ON_TRACK", "WATCH", "AT_RISK", "LIKELY_MISSED", "MADE", "MISSED"]
+    },
+    "leg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trainNumber", "startDate", "runId", "fromStation", "toStation", "coach"],
+      "properties": {
+        "trainNumber": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "startDate": { "type": "string", "format": "date" },
+        "runId": { "type": "string" },
+        "fromStation": { "$ref": "#/$defs/stationCode" },
+        "toStation": { "$ref": "#/$defs/stationCode" },
+        "coach": {
+          "type": ["string", "null"],
+          "description": "Coach code from the ticket, such as B3. Null if unknown: assume the middle of the train."
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fetchedAt",
+        "delayProfiles",
+        "coachPositions",
+        "alternatives",
+        "stationPlatformCount"
+      ],
+      "properties": {
+        "fetchedAt": { "type": ["string", "null"], "format": "date-time" },
+        "delayProfiles": {
+          "type": "object",
+          "description": "Historical average delay at each stop, keyed by runId.",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code", "avgArrivalDelayMinutes", "avgDepartureDelayMinutes"],
+              "properties": {
+                "code": { "$ref": "#/$defs/stationCode" },
+                "avgArrivalDelayMinutes": { "type": ["number", "null"] },
+                "avgDepartureDelayMinutes": { "type": ["number", "null"] }
+              }
+            }
+          }
+        },
+        "coachPositions": {
+          "type": "object",
+          "description": "Where each leg's coach stops at the change station, keyed by runId. Null when RailRadar has no coach data.",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["platform", "coachIndex", "totalCoaches"],
+                "properties": {
+                  "platform": { "type": ["string", "null"] },
+                  "coachIndex": { "type": ["integer", "null"], "minimum": 1 },
+                  "totalCoaches": { "type": ["integer", "null"], "minimum": 1 }
+                }
+              }
+            ]
+          }
+        },
+        "alternatives": {
+          "type": "array",
+          "description": "Scheduled trains from the change station to the destination, for the next-train list.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["trainNumber", "scheduledDeparture", "scheduledArrival"],
+            "properties": {
+              "trainNumber": { "type": "string" },
+              "scheduledDeparture": { "type": "string", "format": "date-time" },
+              "scheduledArrival": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        "stationPlatformCount": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Platforms at the change station, for the station-size fallback of T."
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "updatedAt",
+        "missProbability",
+        "arrivalRange",
+        "transferMinutes",
+        "sourceLine",
+        "reason",
+        "decideBy",
+        "alternatives"
+      ],
+      "properties": {
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "missProbability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "arrivalRange": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["p10", "p50", "p90"],
+          "description": "Leg 1's arrival at the change station.",
+          "properties": {
+            "p10": { "type": "string", "format": "date-time" },
+            "p50": { "type": "string", "format": "date-time" },
+            "p90": { "type": "string", "format": "date-time" }
+          }
+        },
+        "transferMinutes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["p10", "p50", "p90"],
+          "properties": {
+            "p10": { "type": "number", "minimum": 0 },
+            "p50": { "type": "number", "minimum": 0 },
+            "p90": { "type": "number", "minimum": 0 }
+          }
+        },
+        "sourceLine": {
+          "type": "string",
+          "description": "Where the estimate comes from, such as \"Live, 3 min ago\" or \"Estimate from timetable and history\"."
+        },
+        "reason": { "type": "string" },
+        "decideBy": { "type": ["string", "null"], "format": "date-time" },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["trainNumber", "departure", "makeProbability", "expectedArrival"],
+            "properties": {
+              "trainNumber": { "type": "string" },
+              "departure": { "type": "string", "format": "date-time" },
+              "makeProbability": { "type": "number", "minimum": 0, "maximum": 1 },
+              "expectedArrival": { "type": ["string", "null"], "format": "date-time" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

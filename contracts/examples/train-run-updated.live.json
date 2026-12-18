@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "runId": "12345#2026-12-18",
+  "trainNumber": "12345",
+  "startDate": "2026-12-18",
+  "now": "2026-12-18T21:04:00+05:30",
+  "source": "live",
+  "observedAt": "2026-12-18T20:58:12+05:30",
+  "delayMinutes": 47,
+  "lastStation": { "code": "STN1", "sequence": 31 },
+  "stops": [
+    {
+      "code": "STN1",
+      "sequence": 31,
+      "scheduledArrival": "2026-12-18T20:05:00+05:30",
+      "scheduledDeparture": "2026-12-18T20:10:00+05:30",
+      "actualArrival": "2026-12-18T20:51:00+05:30",
+      "actualDeparture": "2026-12-18T20:57:00+05:30",
+      "platform": "2"
+    },
+    {
+      "code": "CHG",
+      "sequence": 38,
+      "scheduledArrival": "2026-12-18T22:10:00+05:30",
+      "scheduledDeparture": "2026-12-18T22:20:00+05:30",
+      "actualArrival": null,
+      "actualDeparture": null,
+      "platform": "5"
+    }
+  ],
+  "exceptions": [],
+  "error": null
+}

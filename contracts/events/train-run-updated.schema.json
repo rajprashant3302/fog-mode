@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fogmode.dev/contracts/events/train-run-updated.schema.json",
+  "title": "TrainRunUpdated",
+  "description": "The detail of a TrainRunUpdated event (source fogmode.ingest). Ingest emits one after every poll, replayed record or phone location fix, including polls that failed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runId",
+    "trainNumber",
+    "startDate",
+    "now",
+    "source",
+    "observedAt",
+    "delayMinutes",
+    "lastStation",
+    "stops",
+    "exceptions",
+    "error"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "runId": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z _/-]{1,20}#\\d{4}-\\d{2}-\\d{2}$",
+      "description": "<trainNumber>#<startDate>."
+    },
+    "trainNumber": { "type": "string", "minLength": 1, "maxLength": 20 },
+    "startDate": {
+      "type": "string",
+      "format": "date",
+      "description": "The day the train leaves its source station, in IST."
+    },
+    "now": {
+      "type": "string",
+      "format": "date-time",
+      "description": "The clock of this event: real time when live, simulated time during a replay. The engine must use this, never the system clock."
+    },
+    "source": {
+      "enum": ["live", "stale", "phone", "schedule"],
+      "description": "live: fresh API data. stale: the last observation is old, or the latest poll failed. phone: a location fix from the passenger. schedule: nothing observed yet."
+    },
+    "observedAt": {
+      "type": ["string", "null"],
+      "format": "date-time",
+      "description": "When the train's position was last observed (RailRadar lastUpdatedAt, or the phone fix time). Null if never observed."
+    },
+    "delayMinutes": { "type": ["integer", "null"] },
+    "lastStation": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "sequence"],
+          "properties": {
+            "code": { "$ref": "#/$defs/stationCode" },
+            "sequence": { "type": "integer", "minimum": 1 }
+          }
+        }
+      ]
+    },
+    "stops": {
+      "type": "array",
+      "description": "Halting stops from the last station onwards, at least up to the change station.",
+      "items": { "$ref": "#/$defs/stop" }
+    },
+    "exceptions": { "type": "array", "items": { "$ref": "#/$defs/exception" } },
+    "error": {
+      "description": "Set when the latest poll failed. The rest of the event then carries the last good data.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "httpStatus", "consecutiveFailures"],
+          "properties": {
+            "code": {
+              "type": "string",
+              "description": "RailRadar error.code, or TIMEOUT for a transport failure."
+            },
+            "httpStatus": { "type": ["integer", "null"] },
+            "consecutiveFailures": { "type": "integer", "minimum": 1 }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "stationCode": { "type": "string", "minLength": 1, "maxLength": 10 },
+    "stop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "sequence"],
+      "properties": {
+        "code": { "$ref": "#/$defs/stationCode" },
+        "sequence": { "type": "integer", "minimum": 1 },
+        "scheduledArrival": { "type": ["string", "null"], "format": "date-time" },
+        "scheduledDeparture": { "type": ["string", "null"], "format": "date-time" },
+        "actualArrival": { "type": ["string", "null"], "format": "date-time" },
+        "actualDeparture": { "type": ["string", "null"], "format": "date-time" },
+        "platform": { "type": ["string", "null"] }
+      }
+    },
+    "exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["cancelled", "partially_cancelled", "diverted", "rescheduled"] },
+        "stationCode": { "$ref": "#/$defs/stationCode" },
+        "details": { "type": "string" }
+      }
+    }
+  }
+}

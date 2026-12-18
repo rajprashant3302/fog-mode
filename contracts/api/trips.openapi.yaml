@@ -1,0 +1,168 @@
+openapi: 3.1.0
+info:
+  title: Fog Mode trips API
+  version: 1.0.0
+  description: >-
+    Served by API Gateway (HTTP API) and the ingest service's trips Lambda. Owner: Mrinal.
+    The web app's trip entry page calls POST /trips and the location route; the verdict page
+    polls GET /trips/{tripId}.
+servers:
+  - url: https://{apiId}.execute-api.ap-south-1.amazonaws.com
+    variables:
+      apiId:
+        default: replace-me
+paths:
+  /trips:
+    post:
+      operationId: createTrip
+      summary: Create a trip and start watching both legs
+      description: >-
+        Validates both legs before saving: the train numbers exist, each leg runs on its start date,
+        and the change station is on both routes. Then fetches reference data from RailRadar.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTripRequest"
+      responses:
+        "201":
+          description: Trip created
+          content:
+            application/json:
+              schema:
+                $ref: "../data/trip.schema.json"
+        "400":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /trips/{tripId}:
+    parameters:
+      - $ref: "#/components/parameters/TripId"
+    get:
+      operationId: getTrip
+      summary: Read a trip with its latest verdict
+      responses:
+        "200":
+          description: The trip
+          content:
+            application/json:
+              schema:
+                $ref: "../data/trip.schema.json"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteTrip
+      summary: Stop watching a trip
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/Error"
+  /trips/{tripId}/location:
+    parameters:
+      - $ref: "#/components/parameters/TripId"
+    post:
+      operationId: postLocation
+      summary: Send a location fix from the passenger's phone
+      description: >-
+        Ingest snaps the fix to leg 1's route and emits TrainRunUpdated with source "phone".
+        Only the snapped position is stored, never the raw coordinates.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocationFix"
+      responses:
+        "202":
+          description: Accepted
+        "404":
+          $ref: "#/components/responses/Error"
+components:
+  parameters:
+    TripId:
+      name: tripId
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    CreateTripRequest:
+      type: object
+      additionalProperties: false
+      required: [legs, changeStation, personFactor, contact]
+      properties:
+        legs:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [trainNumber, fromStation, toStation, travelDate]
+            properties:
+              trainNumber:
+                type: string
+              fromStation:
+                type: string
+              toStation:
+                type: string
+              travelDate:
+                type: string
+                format: date
+                description: The date the passenger boards. Ingest works out the train's start date.
+              coach:
+                type: [string, "null"]
+        changeStation:
+          type: string
+        personFactor:
+          enum: [light, luggage, elderly, wheelchair]
+        contact:
+          type: object
+          additionalProperties: false
+          properties:
+            email:
+              type: [string, "null"]
+              format: email
+            telegramChatId:
+              type: [string, "null"]
+    LocationFix:
+      type: object
+      additionalProperties: false
+      required: [latitude, longitude, accuracyMeters, observedAt]
+      properties:
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+        accuracyMeters:
+          type: number
+          minimum: 0
+        observedAt:
+          type: string
+          format: date-time
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              examples: [TRAIN_NOT_FOUND, STATION_NOT_ON_ROUTE, TRAIN_NOT_RUNNING]
+            message:
+              type: string

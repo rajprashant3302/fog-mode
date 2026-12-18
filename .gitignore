@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.aws-sam/
+*.tsbuildinfo
+coverage/
+
+# Environment files and secrets (keep the examples)
+.env
+.env.*
+!.env.example
+
+# Local copies of recorded nights (the real ones live in S3)
+recordings/
+
+# Logs
+npm-debug.log*
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

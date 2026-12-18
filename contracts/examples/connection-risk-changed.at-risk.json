@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "tripId": "trip_01JFOGMODEEXAMPLE0000000001",
+  "now": "2026-12-18T21:04:00+05:30",
+  "previousState": "WATCH",
+  "state": "AT_RISK",
+  "missProbability": 0.62,
+  "reason": "Your first train lost 25 minutes in the last hour; your connection leaves on time.",
+  "decideBy": "2026-12-18T21:45:00+05:30",
+  "alternatives": [
+    {
+      "trainNumber": "54321",
+      "departure": "2026-12-18T23:40:00+05:30",
+      "makeProbability": 0.93,
+      "expectedArrival": "2026-12-19T03:15:00+05:30"
+    }
+  ],
+  "push": true
+}

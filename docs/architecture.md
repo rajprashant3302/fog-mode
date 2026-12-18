@@ -1,0 +1,92 @@
+# Architecture
+
+Fog Mode watches a two-train journey and estimates the chance of missing the connection, honestly,
+even when the data is patchy.
+
+## Flow
+
+```text
+EventBridge Scheduler (1 min)
+   ├─> ingest: poller ──> RailRadar API ──> S3 (every response, for replays)
+   │        │
+   │        └─ TrainRunUpdated ─┐
+   └─> ingest: ticker           │
+            └─ TripTick ────────┤
+ingest: replayer (manual) ──────┤   same events, simulated clock, optional outage
+ingest: trips API (phone fix) ──┤   TrainRunUpdated with source "phone"
+                                v
+                   EventBridge bus  fogmode-<stage>
+                                │  rule: source fogmode.ingest
+                                v
+                   engine: risk engine ──> Trips table (verdict, alertState, pushCount)
+                                │      ──> ConnectionRiskChanged on the bus
+                                └─ push ─> SNS user alerts ──> email
+                                                         └──> engine: telegram notifier
+
+web (Amplify) ──> API Gateway HTTP API ──> ingest: trips API ──> Trips, TrainRuns tables
+```
+
+## Stacks
+
+| Stack                    | Owner    | Resources                                                                                                   |
+| ------------------------ | -------- | ----------------------------------------------------------------------------------------------------------- |
+| `fogmode-<stage>-shared` | Mrinal   | Event bus, Trips and TrainRuns tables, recordings bucket, ops alerts topic, SSM parameters with their names |
+| `fogmode-<stage>-ingest` | Mrinal   | Poller, ticker, replayer, trips API Lambdas; schedules; HTTP API; alarms                                    |
+| `fogmode-<stage>-engine` | Prashant | Risk engine and Telegram notifier Lambdas; user alerts topic; dead-letter queue; alarms                     |
+
+The service stacks read the shared names from SSM, never from each other ([ADR 0003](adr/0003-ssm-for-cross-stack-names.md)).
+
+## Data
+
+**Trips** (`tripId`): one item per watched journey, shaped by
+[`contracts/data/trip.schema.json`](../contracts/data/trip.schema.json). Ingest writes everything
+except `verdict`, `alertState` and `pushCount`, which only the engine writes. IAM enforces the
+engine's side. TTL removes trips a day after the journey.
+
+**TrainRuns** (`pk`, `sk`): per run (`<trainNumber>#<startDate>`), a `STATE` item with the latest
+data and polling schedule, and one `WATCH#<tripId>` item per trip watching it. The sparse
+`due-polls` index (`pollStatus`, `nextPollAt`) lets the poller find due runs in one query.
+
+**Recordings** (S3): `raw/<trainNumber>/<startDate>/<fetchedAt>.json`, every response and error,
+kept 90 days. Replays read from here.
+
+## Model
+
+```text
+slack S = D2 - A1 - T
+P_miss  = share of 2,000 samples where S < 0
+```
+
+- **A1**, leg 1's arrival: last observed delay, the train's history over the remaining stretch,
+  and a late tail that widens as data ages. A train that hasn't reported a station it was due at
+  is treated as late.
+- **D2**, leg 2's departure: its own delay if it comes from far away, linked to leg 1 by a shared
+  fog factor.
+- **T**, the change time: walking distance from coach to coach, stairs, and how fast this person
+  moves; a station-size fallback when platforms are unknown.
+
+Alert states (`ON_TRACK`, `WATCH`, `AT_RISK`, `LIKELY_MISSED`) use hysteresis and escalate only on
+fresh reports. At most four pushes per trip; the bar drops near the decision deadline.
+
+## When RailRadar fails
+
+| Situation                  | What ingest emits                                     | What the engine does                           |
+| -------------------------- | ----------------------------------------------------- | ---------------------------------------------- |
+| Fresh data                 | `source: live`                                        | Normal estimate                                |
+| Data older than 10 min     | `source: stale`                                       | Widens the late tail with age                  |
+| Poll failed (5xx, timeout) | `source: stale`, `error` set                          | Same, and says so in the verdict's source line |
+| Repeated failures          | Circuit breaker opens; still emits `stale` each round | Keeps ageing the estimate on each `TripTick`   |
+| Phone location shared      | `source: phone`                                       | Uses the snapped position as a fresh report    |
+| Nothing ever observed      | `source: schedule`                                    | Timetable and history only, widest spread      |
+
+Errors are never shown to passengers as errors. The team hears about them through CloudWatch
+alarms on the ops alerts topic.
+
+## Security
+
+- Secrets (RailRadar key, Telegram bot token) live in SSM Parameter Store as SecureStrings.
+- Each Lambda has its own role with only the actions it needs. The engine can update only the
+  three trip fields it owns.
+- The recordings bucket blocks public access and refuses plain HTTP. Tables and queues are
+  encrypted at rest.
+- Raw phone coordinates are never stored: only the position snapped to the route.

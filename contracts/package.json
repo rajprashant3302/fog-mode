@@ -1,0 +1,25 @@
+{
+  "name": "@fogmode/contracts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Event, data and API contracts shared by ingest, engine and web",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "generate": "node scripts/generate-types.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1"
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "^16.0.0",
+    "yaml": "^2.9.1"
+  }
+}

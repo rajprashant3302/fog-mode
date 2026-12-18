@@ -1,0 +1,147 @@
+:root {
+  --color-text: #17202a;
+  --color-muted: #5b6573;
+  --color-surface: #ffffff;
+  --color-background: #f3f5f7;
+  --color-border: #d5dbe1;
+  --color-accent: #1f4e79;
+  --color-ok: #1e6b3a;
+  --color-watch: #7a5a00;
+  --color-risk: #a33a00;
+  --color-missed: #8f1d1d;
+  --radius: 8px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+  color: var(--color-text);
+  background: var(--color-background);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.shell {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+.shell__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 1.25rem 0;
+}
+
+.shell__brand {
+  font-weight: 700;
+  font-size: 1.25rem;
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.shell__tagline,
+.shell__footer {
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+
+.shell__footer {
+  padding: 1.5rem 0;
+}
+
+.form {
+  display: grid;
+  gap: 1rem;
+}
+
+.form__group {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.form label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.9375rem;
+}
+
+.form input,
+.form select,
+button {
+  font: inherit;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+button {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.form__error {
+  color: var(--color-missed);
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  background: var(--color-border);
+}
+
+.badge--on-track,
+.badge--made {
+  background: #dcefe2;
+  color: var(--color-ok);
+}
+
+.badge--watch {
+  background: #f6ecc9;
+  color: var(--color-watch);
+}
+
+.badge--at-risk {
+  background: #f8dfcf;
+  color: var(--color-risk);
+}
+
+.badge--likely-missed,
+.badge--missed {
+  background: #f4d4d4;
+  color: var(--color-missed);
+}
+
+.verdict__chance {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.verdict__source,
+.verdict__stale {
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}

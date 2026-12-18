@@ -1,0 +1,16 @@
+# Who reviews what. GitHub requests a review from the owners of every file a pull request touches.
+# Replace each placeholder with the person's GitHub username, written with a leading at sign,
+# then uncomment the lines.
+#
+# Mrinal: data in
+# /infra/                         MRINAL_GITHUB_USERNAME
+# /services/ingest/               MRINAL_GITHUB_USERNAME
+# /web/src/pages/trip-entry/      MRINAL_GITHUB_USERNAME
+#
+# Prashant: decision out
+# /services/engine/               PRASHANT_GITHUB_USERNAME
+# /web/                           PRASHANT_GITHUB_USERNAME
+# /amplify.yml                    PRASHANT_GITHUB_USERNAME
+#
+# Both: the agreement between the two halves
+# /contracts/                     MRINAL_GITHUB_USERNAME PRASHANT_GITHUB_USERNAME

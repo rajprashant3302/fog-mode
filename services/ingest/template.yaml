@@ -1,0 +1,233 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Fog Mode ingest service. Gets train data in: polls RailRadar, records every response, replays
+  recorded nights, handles API failures and serves the trips API. Owner: Mrinal.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  EventBusName:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /fogmode/dev/event-bus-name
+  TripsTableName:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /fogmode/dev/trips-table-name
+  TrainRunsTableName:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /fogmode/dev/train-runs-table-name
+  RecordingsBucketName:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /fogmode/dev/recordings-bucket-name
+  OpsAlertsTopicArn:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /fogmode/dev/ops-alerts-topic-arn
+  SchedulesState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: >-
+      Turns the every-minute poller and ticker on. Keep DISABLED until the poller works and while
+      developing, to save RailRadar quota.
+  CorsAllowOrigin:
+    Type: String
+    Default: "*"
+    Description: Origin allowed to call the trips API. Set to the Amplify URL in prod.
+  LogLevel:
+    Type: String
+    Default: INFO
+    AllowedValues: [DEBUG, INFO, WARNING, ERROR]
+
+# Code: `npm run build` bundles src/handlers/<name>.ts into dist/<name>/index.js, which each
+# function's CodeUri points at. Deploy with `sam deploy` (not `sam build`): see docs/runbook.md.
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    Handler: index.handler
+    MemorySize: 256
+    Timeout: 30
+    Tracing: Active
+    Environment:
+      Variables:
+        STAGE: !Ref Stage
+        NODE_OPTIONS: --enable-source-maps
+        POWERTOOLS_SERVICE_NAME: fogmode-ingest
+        POWERTOOLS_METRICS_NAMESPACE: FogMode
+        POWERTOOLS_LOG_LEVEL: !Ref LogLevel
+        EVENT_BUS_NAME: !Ref EventBusName
+        TRIPS_TABLE_NAME: !Ref TripsTableName
+        TRAIN_RUNS_TABLE_NAME: !Ref TrainRunsTableName
+        RECORDINGS_BUCKET_NAME: !Ref RecordingsBucketName
+        RAILRADAR_API_KEY_PARAMETER: !Sub /fogmode/${Stage}/railradar-api-key
+
+Resources:
+  # ---------------------------------------------------------------- polling
+  PollerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogmode-${Stage}-poller
+      Description: Fetches train runs that are due, records responses, emits TrainRunUpdated.
+      CodeUri: dist/poller/
+      Timeout: 60
+      # A failed run is not retried: the next minute's run polls again, and a retry would only
+      # spend RailRadar quota twice.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+      Events:
+        EveryMinute:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 minute)
+            State: !Ref SchedulesState
+            Description: Wakes the poller. It fetches only runs whose nextPollAt has passed.
+            Input: '{"scheduledTime":"<aws.scheduler.scheduled-time>"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 0
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TrainRunsTableName
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref EventBusName
+        - S3WritePolicy:
+            BucketName: !Ref RecordingsBucketName
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fogmode/${Stage}/railradar-api-key
+
+  TickerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogmode-${Stage}-ticker
+      Description: Emits TripTick for trips with an open risk, so verdicts age even without data.
+      CodeUri: dist/ticker/
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+      Events:
+        EveryMinute:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 minute)
+            State: !Ref SchedulesState
+            Input: '{"scheduledTime":"<aws.scheduler.scheduled-time>"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 0
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref TripsTableName
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref EventBusName
+
+  # ---------------------------------------------------------------- replay
+  ReplayerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogmode-${Stage}-replayer
+      Description: Replays a recorded night through the bus with a simulated clock and an optional outage.
+      CodeUri: dist/replayer/
+      Timeout: 900
+      MemorySize: 512
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref RecordingsBucketName
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref EventBusName
+
+  # ---------------------------------------------------------------- trips API
+  TripsApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsAllowOrigin
+        AllowMethods: [GET, POST, DELETE, OPTIONS]
+        AllowHeaders: [content-type]
+        MaxAge: 600
+
+  TripsApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogmode-${Stage}-trips-api
+      Description: Creates, reads and deletes trips; accepts phone location fixes.
+      CodeUri: dist/trips-api/
+      Events:
+        CreateTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TripsApi
+            Method: POST
+            Path: /trips
+        GetTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TripsApi
+            Method: GET
+            Path: /trips/{tripId}
+        DeleteTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TripsApi
+            Method: DELETE
+            Path: /trips/{tripId}
+        PostLocation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TripsApi
+            Method: POST
+            Path: /trips/{tripId}/location
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TripsTableName
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TrainRunsTableName
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref EventBusName
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fogmode/${Stage}/railradar-api-key
+
+  # ---------------------------------------------------------------- alarms (to the team, never users)
+  PollerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub fogmode-${Stage}-poller-errors
+      AlarmDescription: The poller Lambda itself is failing. Trips are running on fallbacks.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref PollerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlertsTopicArn
+
+  RailRadarFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub fogmode-${Stage}-railradar-failures
+      AlarmDescription: RailRadar calls are failing (custom metric from the poller).
+      Namespace: FogMode
+      MetricName: RailRadarFailures
+      Dimensions:
+        - Name: service
+          Value: fogmode-ingest
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlertsTopicArn
+
+Outputs:
+  TripsApiUrl:
+    Description: Base URL for the web app's VITE_API_BASE_URL.
+    Value: !Sub https://${TripsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+  ReplayerFunctionName:
+    Value: !Ref ReplayerFunction

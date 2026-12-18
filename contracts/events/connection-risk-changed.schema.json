@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fogmode.dev/contracts/events/connection-risk-changed.schema.json",
+  "title": "ConnectionRiskChanged",
+  "description": "The detail of a ConnectionRiskChanged event (source fogmode.engine). The engine emits one whenever a trip's alert state changes, whether or not a push is sent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "tripId",
+    "now",
+    "previousState",
+    "state",
+    "missProbability",
+    "reason",
+    "decideBy",
+    "alternatives",
+    "push"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "tripId": { "type": "string", "minLength": 1 },
+    "now": { "type": "string", "format": "date-time" },
+    "previousState": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/alertState" }] },
+    "state": { "$ref": "#/$defs/alertState" },
+    "missProbability": { "type": "number", "minimum": 0, "maximum": 1 },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One line, written for the passenger."
+    },
+    "decideBy": { "type": ["string", "null"], "format": "date-time" },
+    "alternatives": { "type": "array", "items": { "$ref": "#/$defs/alternative" } },
+    "push": { "type": "boolean", "description": "Whether this change sends a notification." }
+  },
+  "$defs": {
+    "alertState": {
+      "enum": ["ON_TRACK", "WATCH", "AT_RISK", "LIKELY_MISSED", "MADE", "MISSED"]
+    },
+    "alternative": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trainNumber", "departure", "makeProbability", "expectedArrival"],
+      "properties": {
+        "trainNumber": { "type": "string" },
+        "departure": { "type": "string", "format": "date-time" },
+        "makeProbability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "expectedArrival": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  }
+}

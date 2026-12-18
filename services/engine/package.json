@@ -1,0 +1,29 @@
+{
+  "name": "@fogmode/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Decides: miss probability, alert states, next trains, notifications. Owner: Prashant.",
+  "type": "module",
+  "scripts": {
+    "build": "node ../../scripts/bundle-lambdas.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aws-lambda-powertools/logger": "^2.37.0",
+    "@aws-lambda-powertools/metrics": "^2.37.0",
+    "@aws-lambda-powertools/parameters": "^2.37.0",
+    "@aws-lambda-powertools/tracer": "^2.37.0",
+    "@aws-sdk/client-dynamodb": "^3.1193.0",
+    "@aws-sdk/client-eventbridge": "^3.1193.0",
+    "@aws-sdk/client-sns": "^3.1193.0",
+    "@aws-sdk/client-ssm": "^3.1193.0",
+    "@aws-sdk/lib-dynamodb": "^3.1193.0",
+    "@fogmode/contracts": "*",
+    "@middy/core": "^7.9.2"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.165",
+    "aws-sdk-client-mock": "^4.1.0"
+  }
+}

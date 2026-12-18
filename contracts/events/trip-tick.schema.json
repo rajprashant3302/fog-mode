@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fogmode.dev/contracts/events/trip-tick.schema.json",
+  "title": "TripTick",
+  "description": "The detail of a TripTick event (source fogmode.ingest). Ingest emits one a minute for every trip with an open risk, so the engine re-evaluates even when no new data arrives.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "tripId", "now"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "tripId": { "type": "string", "minLength": 1 },
+    "now": { "type": "string", "format": "date-time" }
+  }
+}

@@ -1,0 +1,205 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Fog Mode engine service. Decides: estimates the chance of missing the connection, runs the
+  alert states, ranks the next trains and notifies the passenger. Owner: Prashant.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  EventBusName:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /fogmode/dev/event-bus-name
+  TripsTableName:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /fogmode/dev/trips-table-name
+  TrainRunsTableName:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /fogmode/dev/train-runs-table-name
+  OpsAlertsTopicArn:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /fogmode/dev/ops-alerts-topic-arn
+  LogLevel:
+    Type: String
+    Default: INFO
+    AllowedValues: [DEBUG, INFO, WARNING, ERROR]
+
+# Code: `npm run build` bundles src/handlers/<name>.ts into dist/<name>/index.js, which each
+# function's CodeUri points at. Deploy with `sam deploy` (not `sam build`): see docs/runbook.md.
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    Handler: index.handler
+    MemorySize: 512
+    Timeout: 30
+    Tracing: Active
+    Environment:
+      Variables:
+        STAGE: !Ref Stage
+        NODE_OPTIONS: --enable-source-maps
+        POWERTOOLS_SERVICE_NAME: fogmode-engine
+        POWERTOOLS_METRICS_NAMESPACE: FogMode
+        POWERTOOLS_LOG_LEVEL: !Ref LogLevel
+        EVENT_BUS_NAME: !Ref EventBusName
+        TRIPS_TABLE_NAME: !Ref TripsTableName
+        TRAIN_RUNS_TABLE_NAME: !Ref TrainRunsTableName
+        USER_ALERTS_TOPIC_ARN: !Ref UserAlertsTopic
+        TELEGRAM_BOT_TOKEN_PARAMETER: !Sub /fogmode/${Stage}/telegram-bot-token
+
+Resources:
+  # ---------------------------------------------------------------- risk engine
+  RiskEngineFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogmode-${Stage}-risk-engine
+      Description: Re-evaluates affected trips on every TrainRunUpdated and TripTick.
+      CodeUri: dist/risk-engine/
+      # Function errors: retry twice, then park the event in the dead-letter queue.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 600
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt RiskEngineDeadLetterQueue.Arn
+      Events:
+        IngestEvents:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref EventBusName
+            Pattern:
+              source: [fogmode.ingest]
+              detail-type: [TrainRunUpdated, TripTick]
+            RetryPolicy:
+              MaximumRetryAttempts: 4
+              MaximumEventAgeInSeconds: 600
+            # Delivery errors (throttling, permissions) land in the same queue.
+            DeadLetterConfig:
+              Arn: !GetAtt RiskEngineDeadLetterQueue.Arn
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref TrainRunsTableName
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref EventBusName
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt UserAlertsTopic.TopicName
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt RiskEngineDeadLetterQueue.QueueName
+        - Statement:
+            - Sid: SubscribePassengersToTheirTrip
+              Effect: Allow
+              Action: sns:Subscribe
+              Resource: !Ref UserAlertsTopic
+            - Sid: ReadTrips
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:BatchGetItem]
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TripsTableName}
+            # The contract, enforced by IAM: the engine may write only these attributes of a trip.
+            - Sid: WriteVerdictFieldsOnly
+              Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TripsTableName}
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:Attributes: [tripId, verdict, alertState, pushCount]
+                StringEqualsIfExists:
+                  dynamodb:ReturnValues: [NONE, UPDATED_OLD, UPDATED_NEW]
+
+  RiskEngineDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub fogmode-${Stage}-risk-engine-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  RiskEngineDeadLetterQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref RiskEngineDeadLetterQueue
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowEventBridgeRulesOnTheFogModeBus
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt RiskEngineDeadLetterQueue.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${EventBusName}/*
+
+  # ---------------------------------------------------------------- notifications
+  # Messages carry a tripId attribute. Each email subscription has a filter policy on it, so a
+  # passenger only receives their own trip's alerts.
+  UserAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub fogmode-${Stage}-user-alerts
+
+  TelegramNotifierFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogmode-${Stage}-telegram-notifier
+      Description: Sends user alerts that carry a telegramChatId to Telegram.
+      CodeUri: dist/telegram-notifier/
+      MemorySize: 256
+      Events:
+        UserAlerts:
+          Type: SNS
+          Properties:
+            Topic: !Ref UserAlertsTopic
+            FilterPolicy:
+              channel: [telegram]
+      Policies:
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fogmode/${Stage}/telegram-bot-token
+
+  # ---------------------------------------------------------------- alarms (to the team, never users)
+  RiskEngineErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub fogmode-${Stage}-risk-engine-errors
+      AlarmDescription: The risk engine is failing. Verdicts are not being updated.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref RiskEngineFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlertsTopicArn
+
+  DeadLetterQueueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub fogmode-${Stage}-risk-engine-dlq
+      AlarmDescription: Events failed every retry and are waiting in the dead-letter queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt RiskEngineDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlertsTopicArn
+
+Outputs:
+  UserAlertsTopicArn:
+    Value: !Ref UserAlertsTopic
+  RiskEngineDeadLetterQueueUrl:
+    Value: !Ref RiskEngineDeadLetterQueue

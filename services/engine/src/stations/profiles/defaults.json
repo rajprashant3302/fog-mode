@@ -1,0 +1,9 @@
+{
+  "fallbackTransferMinutes": [
+    { "maxPlatforms": 3, "minutes": 8 },
+    { "maxPlatforms": 8, "minutes": 12 },
+    { "maxPlatforms": null, "minutes": 20 }
+  ],
+  "unknownPlatformCountMinutes": 12,
+  "fallbackSpread": 0.5
+}

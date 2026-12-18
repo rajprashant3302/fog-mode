@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "tripId": "trip_01JFOGMODEEXAMPLE0000000001",
+  "createdAt": "2026-12-18T17:30:00+05:30",
+  "expiresAt": 1797716700,
+  "contact": { "email": "traveller@example.com", "telegramChatId": null },
+  "personFactor": "luggage",
+  "legs": [
+    {
+      "trainNumber": "12345",
+      "startDate": "2026-12-18",
+      "runId": "12345#2026-12-18",
+      "fromStation": "ORG",
+      "toStation": "CHG",
+      "coach": "B3"
+    },
+    {
+      "trainNumber": "67890",
+      "startDate": "2026-12-18",
+      "runId": "67890#2026-12-18",
+      "fromStation": "CHG",
+      "toStation": "HOME",
+      "coach": "S4"
+    }
+  ],
+  "changeStation": "CHG",
+  "reference": {
+    "fetchedAt": "2026-12-18T17:30:02+05:30",
+    "delayProfiles": {
+      "12345#2026-12-18": [
+        { "code": "STN1", "avgArrivalDelayMinutes": 22, "avgDepartureDelayMinutes": 24 },
+        { "code": "CHG", "avgArrivalDelayMinutes": 31, "avgDepartureDelayMinutes": null }
+      ],
+      "67890#2026-12-18": [
+        { "code": "CHG", "avgArrivalDelayMinutes": null, "avgDepartureDelayMinutes": 12 }
+      ]
+    },
+    "coachPositions": {
+      "12345#2026-12-18": { "platform": "1", "coachIndex": 19, "totalCoaches": 23 },
+      "67890#2026-12-18": null
+    },
+    "alternatives": [
+      {
+        "trainNumber": "54321",
+        "scheduledDeparture": "2026-12-18T23:40:00+05:30",
+        "scheduledArrival": "2026-12-19T03:15:00+05:30"
+      }
+    ],
+    "stationPlatformCount": 6
+  },
+  "verdict": {
+    "updatedAt": "2026-12-18T21:04:00+05:30",
+    "missProbability": 0.62,
+    "arrivalRange": {
+      "p10": "2026-12-18T22:41:00+05:30",
+      "p50": "2026-12-18T22:58:00+05:30",
+      "p90": "2026-12-18T23:25:00+05:30"
+    },
+    "transferMinutes": { "p10": 8, "p50": 10, "p90": 13 },
+    "sourceLine": "Live, 6 min ago",
+    "reason": "Your first train lost 25 minutes in the last hour; your connection leaves on time.",
+    "decideBy": "2026-12-18T21:45:00+05:30",
+    "alternatives": [
+      {
+        "trainNumber": "54321",
+        "departure": "2026-12-18T23:40:00+05:30",
+        "makeProbability": 0.93,
+        "expectedArrival": "2026-12-19T03:15:00+05:30"
+      }
+    ]
+  },
+  "alertState": "AT_RISK",
+  "pushCount": 1
+}

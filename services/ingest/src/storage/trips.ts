@@ -1,0 +1,79 @@
+/**
+ * The Trips table, from ingest's side.
+ *
+ * Ingest creates and deletes trips and owns every field except verdict, alertState and
+ * pushCount, which only the engine writes (contracts/data/trip.schema.json). Never overwrite a
+ * whole item after creation: update the fields you own, so an engine write is never lost.
+ */
+import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import {
+  DeleteCommand,
+  type DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  ScanCommand,
+} from "@aws-sdk/lib-dynamodb";
+import type { Trip } from "@fogmode/contracts";
+
+export const OPEN_RISK_STATES = ["WATCH", "AT_RISK", "LIKELY_MISSED"] as const;
+
+export class TripAlreadyExistsError extends Error {
+  override name = "TripAlreadyExistsError";
+}
+
+export class TripsRepository {
+  constructor(
+    private readonly tableName: string,
+    private readonly db: DynamoDBDocumentClient,
+  ) {}
+
+  async create(trip: Trip): Promise<void> {
+    try {
+      await this.db.send(
+        new PutCommand({
+          TableName: this.tableName,
+          Item: trip,
+          ConditionExpression: "attribute_not_exists(tripId)",
+        }),
+      );
+    } catch (error) {
+      if (error instanceof ConditionalCheckFailedException) {
+        throw new TripAlreadyExistsError(trip.tripId);
+      }
+      throw error;
+    }
+  }
+
+  async get(tripId: string): Promise<Trip | undefined> {
+    const response = await this.db.send(
+      new GetCommand({ TableName: this.tableName, Key: { tripId }, ConsistentRead: true }),
+    );
+    return response.Item as Trip | undefined;
+  }
+
+  /** Delete a trip. Resolves false if there was none. */
+  async delete(tripId: string): Promise<boolean> {
+    const response = await this.db.send(
+      new DeleteCommand({ TableName: this.tableName, Key: { tripId }, ReturnValues: "ALL_OLD" }),
+    );
+    return response.Attributes !== undefined;
+  }
+
+  /** Trips the ticker should tick. A scan is fine at hackathon scale. */
+  async openRiskTripIds(): Promise<string[]> {
+    // TODO(mrinal): paginate on LastEvaluatedKey, or add a sparse index if trips grow.
+    const response = await this.db.send(
+      new ScanCommand({
+        TableName: this.tableName,
+        FilterExpression: "alertState IN (:watch, :atRisk, :likelyMissed)",
+        ExpressionAttributeValues: {
+          ":watch": "WATCH",
+          ":atRisk": "AT_RISK",
+          ":likelyMissed": "LIKELY_MISSED",
+        },
+        ProjectionExpression: "tripId",
+      }),
+    );
+    return (response.Items ?? []).map((item) => String(item.tripId));
+  }
+}
