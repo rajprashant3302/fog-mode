@@ -86,6 +86,10 @@ resource "aws_dynamodb_table" "voice_calls" {
     attribute_name = "expiresAt"
     enabled        = true
   }
+
+  server_side_encryption {
+    enabled = true
+  }
 }
 
 # Events and alerts that failed every retry wait here for 14 days.
@@ -170,8 +174,8 @@ data "aws_iam_policy_document" "risk_engine" {
   }
 
   statement {
-    sid = "VoiceCallsTable"
-    actions = [
+    sid       = "VoiceCallsTable"
+    actions   = [
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:UpdateItem",
@@ -295,8 +299,8 @@ data "aws_iam_policy_document" "telegram_notifier" {
   }
 
   statement {
-    sid = "VoiceCallsTable"
-    actions = [
+    sid       = "VoiceCallsTable"
+    actions   = [
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:UpdateItem",
