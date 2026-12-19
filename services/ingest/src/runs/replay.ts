@@ -14,6 +14,7 @@ import { RailRadarError } from "../railradar/errors";
 import { toLiveSnapshot } from "../railradar/mappers";
 import type { RecordingsStore } from "../storage/recordings";
 import { ACTIVE, runIdFor, type TrainRunsRepository } from "../storage/train-runs";
+import type { TripsRepository } from "../storage/trips";
 import {
   applyPoll,
   newRunState,
@@ -50,6 +51,7 @@ export interface ReplayResult {
 
 export interface ReplayDeps {
   runs: TrainRunsRepository;
+  trips: Pick<TripsRepository, "restartVerdict">;
   recordings: RecordingsStore;
   publisher: EventPublisher;
   remainingMs: () => number;
@@ -138,7 +140,7 @@ export async function replay(deps: ReplayDeps, request: ReplayRequest): Promise<
       ...newRunState(run.trainNumber, run.startDate, expiresAt),
       focusTimes: stored?.focusTimes ?? [],
     };
-    if (!stored) await deps.runs.putState(state);
+    if (!stored) await deps.runs.createState(state);
     states.set(runId, state);
     for (const tripId of await deps.runs.watcherTripIds(runId)) tripIds.add(tripId);
 
@@ -159,6 +161,12 @@ export async function replay(deps: ReplayDeps, request: ReplayRequest): Promise<
   const first = timeline[0];
   const last = timeline.at(-1);
   if (!first || !last) return result;
+
+  // Played from the start, the night replaces what each trip shows. A resume ("from") keeps the
+  // verdict the first part wrote, so alerts already sent are not sent again.
+  if (!request.from) {
+    for (const tripId of tripIds) await deps.trips.restartVerdict(tripId);
+  }
 
   let minute = new Date(Math.floor(first.fetchedAt.getTime() / 60_000) * 60_000);
   let next = 0;
@@ -187,9 +195,11 @@ export async function replay(deps: ReplayDeps, request: ReplayRequest): Promise<
     result.emitted += events.length;
 
     if (request.ticks !== false && tripIds.size > 0) {
+      // Ticked at the start of the minute: the engine drops an event older than the verdict, so
+      // a tick dated later than this minute's reports could beat them there and drop them.
       await deps.publisher.publish(
         DETAIL_TYPE.tripTick,
-        [...tripIds].map((tripId) => tripTick(tripId, minuteEnd)),
+        [...tripIds].map((tripId) => tripTick(tripId, minute)),
       );
       result.ticks += tripIds.size;
     }

@@ -7,8 +7,10 @@ info:
     The web app's trip entry page calls GET /stations as the passenger types a station and
     POST /trips to save the journey; the verdict page polls GET /trips/{tripId} and calls the
     location route.
-    There are no accounts. Anyone with a trip's id can read it; changing it needs the owner key
-    that POST /trips returned, once, to whoever created it.
+    Accounts are optional: a signed-in passenger sends a JWT (userToken) and their saved contact
+    details are used; a guest gives contact details in the request. Either way, anyone with a
+    trip's id can read it, and changing it needs the owner key that POST /trips returned, once,
+    to whoever created it.
 servers:
   - url: https://{apiId}.execute-api.ap-south-1.amazonaws.com
     variables:
@@ -61,6 +63,8 @@ paths:
     get:
       operationId: currentUser
       summary: Return the authenticated passenger's profile
+      security:
+        - userToken: []
       responses:
         "200":
           description: The signed-in passenger
@@ -82,7 +86,12 @@ paths:
         Validates every leg before saving: two to four trains, each starting where the one before
         it ends, every train number exists and runs on its start date, each train stops at both of
         its stations in order, and each onward train leaves after the one before it arrives. Then
-        fetches reference data from RailRadar for every change of trains.
+        fetches reference data from RailRadar for every change of trains. Without a token the
+        request must carry a way to reach the passenger: an email, a Telegram chat ID, or a phone
+        with callConsent true.
+      security:
+        - {}
+        - userToken: []
       requestBody:
         required: true
         content:
@@ -98,6 +107,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/CreatedTrip"
         "400":
+          $ref: "#/components/responses/Error"
+        "401":
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
@@ -212,6 +223,13 @@ components:
         The owner key from POST /trips, as "Authorization: Bearer <ownerKey>". Without it the
         API answers 401 OWNER_KEY_REQUIRED; with another trip's key or a wrong one, 403
         NOT_TRIP_OWNER. A missing trip answers 404 either way.
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        The session token from POST /auth/signup or /auth/login, valid for 7 days. A missing,
+        expired or forged token answers 401 UNAUTHORIZED.
   parameters:
     TripId:
       name: tripId
@@ -220,72 +238,6 @@ components:
       schema:
         type: string
   responses:
-    PublicUser:
-      type: object
-      additionalProperties: false
-      required: [userId, name, email, telegramUsername, phone, language, createdAt]
-      properties:
-        userId:
-          type: string
-        name:
-          type: string
-        email:
-          type: string
-          format: email
-        telegramUsername:
-          type: [string, "null"]
-        phone:
-          type: [string, "null"]
-          pattern: "^\\+91[0-9]{10}$"
-        language:
-          enum: [en, hi]
-        createdAt:
-          type: string
-          format: date-time
-    SignupRequest:
-      type: object
-      additionalProperties: false
-      required: [name, email, password]
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 100
-        email:
-          type: string
-          format: email
-        password:
-          type: string
-          minLength: 8
-          maxLength: 128
-        telegramUsername:
-          type: [string, "null"]
-        phone:
-          type: [string, "null"]
-          pattern: "^\\+91[0-9]{10}$"
-        language:
-          type: [string, "null"]
-          enum: [en, hi, null]
-          default: en
-    LoginRequest:
-      type: object
-      additionalProperties: false
-      required: [email, password]
-      properties:
-        email:
-          type: string
-          format: email
-        password:
-          type: string
-    AuthResponse:
-      type: object
-      additionalProperties: false
-      required: [token, user]
-      properties:
-        token:
-          type: string
-        user:
-          $ref: "#/components/schemas/PublicUser"
     Error:
       description: Error
       content:
@@ -488,14 +440,26 @@ components:
               type: string
               examples:
                 - VALIDATION_ERROR
+                - INVALID_JSON
                 - TRAIN_NOT_FOUND
                 - TRAIN_NOT_RUNNING
                 - STATION_NOT_ON_ROUTE
                 - CONNECTION_IMPOSSIBLE
+                - CONNECTION_TOO_LONG
+                - DATE_OUT_OF_RANGE
+                - NO_TIMETABLE
                 - TRIP_NOT_FOUND
                 - OWNER_KEY_REQUIRED
                 - NOT_TRIP_OWNER
                 - NOT_ON_ROUTE
+                - RUN_NOT_WATCHED
+                - FIX_TOO_OLD
+                - FIX_IN_FUTURE
+                - FIX_TOO_INACCURATE
+                - FIX_IMPLAUSIBLE
+                - EMAIL_IN_USE
+                - INVALID_CREDENTIALS
+                - UNAUTHORIZED
                 - UPSTREAM_UNAVAILABLE
             message:
               type: string

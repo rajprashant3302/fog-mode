@@ -15,7 +15,7 @@ on:
         type: string
         required: true
       delete_secrets:
-        description: Also delete its secrets from SSM (the RailRadar key and Telegram token)
+        description: Also delete its secrets from SSM (the RailRadar key, Telegram token and JWT key)
         type: boolean
         default: false
 
@@ -87,18 +87,20 @@ jobs:
       - name: Lift data protection
         working-directory: infra/terraform
         run: >-
-          terraform apply -auto-approve
+          terraform apply -lock-timeout=10m -auto-approve
           -var-file="envs/$ENVIRONMENT.tfvars" -var=data_protection=false
           -target=module.foundation
+          -target=module.ingest.aws_dynamodb_table.users
+          -target=module.engine.aws_dynamodb_table.voice_calls
 
       - name: terraform destroy
         working-directory: infra/terraform
-        run: terraform destroy -auto-approve -var-file="envs/$ENVIRONMENT.tfvars" -var=data_protection=false
+        run: terraform destroy -lock-timeout=10m -auto-approve -var-file="envs/$ENVIRONMENT.tfvars" -var=data_protection=false
 
       - name: Delete secrets from SSM
         if: inputs.delete_secrets
         run: |
-          aws ssm delete-parameters --names "/fogmode/$ENVIRONMENT/railradar-api-key" "/fogmode/$ENVIRONMENT/telegram-bot-token" \
+          aws ssm delete-parameters --names "/fogmode/$ENVIRONMENT/railradar-api-key" "/fogmode/$ENVIRONMENT/telegram-bot-token" "/fogmode/$ENVIRONMENT/jwt-secret" \
             --query '{deleted: DeletedParameters, missing: InvalidParameters}'
 
       - name: Summary

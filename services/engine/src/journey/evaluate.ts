@@ -169,16 +169,19 @@ export function buildReason(
     parts.push(
       `Train ${connection.departing.trainNumber} left ${connection.station} before you could make it.`,
     );
-  } else if (notes.length > 0) {
-    parts.push(...notes);
-  } else if (arrivingUpdate?.delayMinutes !== null && arrivingUpdate?.delayMinutes !== undefined) {
-    parts.push(
-      arrivingUpdate.delayMinutes > 0
-        ? `Train ${arrivingUpdate.trainNumber} is ${arrivingUpdate.delayMinutes} min late.`
-        : `Train ${arrivingUpdate.trainNumber} is running on time.`,
-    );
   } else {
-    parts.push("Tracking connection from scheduled timetable.");
+    // The delay leads: it is what the passenger needs first, and notes (an exception, a generic
+    // walk time) add to it rather than replace it.
+    if (arrivingUpdate?.delayMinutes !== null && arrivingUpdate?.delayMinutes !== undefined) {
+      parts.push(
+        arrivingUpdate.delayMinutes > 0
+          ? `Train ${arrivingUpdate.trainNumber} is ${arrivingUpdate.delayMinutes} min late.`
+          : `Train ${arrivingUpdate.trainNumber} is running on time.`,
+      );
+    } else if (notes.length === 0) {
+      parts.push("Tracking connection from scheduled timetable.");
+    }
+    parts.push(...notes);
   }
   if (state === "AT_RISK" || state === "LIKELY_MISSED" || state === "MISSED") {
     parts.push(rankingNote);

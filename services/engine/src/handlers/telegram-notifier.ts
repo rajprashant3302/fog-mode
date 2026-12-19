@@ -43,9 +43,13 @@ const defaultDeps = (): TelegramNotifierDeps => ({
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 });
 
+/**
+ * Retry only when the message surely didn't go out: Telegram refused it (429, 5xx) or the
+ * request never reached it. A timeout may have been delivered, so it is not resent.
+ */
 function isRetryableTelegramError(error: unknown): boolean {
-  if (!(error instanceof TelegramError)) return false;
-  if (error.status === undefined) return true; // network / timeout
+  if (!(error instanceof TelegramError) || error.maybeDelivered) return false;
+  if (error.status === undefined) return true; // never reached Telegram
   return error.status === 429 || error.status >= 500;
 }
 

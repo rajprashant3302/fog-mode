@@ -11,6 +11,7 @@ import {
   KeyRound,
   LocateFixed,
   Mail,
+  PhoneCall,
   Send,
   TriangleAlert,
 } from "lucide-react";
@@ -40,15 +41,17 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { ApiRequestError, api } from "@/lib/api";
 import { ownerKeyFrom, privateTripPath, tripPath } from "@/lib/owner-key";
-import { useLiveTrip, useNow, type VerdictSnapshot } from "@/lib/use-live-trip";
+import { useLiveTrip, type VerdictSnapshot } from "@/lib/use-live-trip";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
 import { AnimatedNumber, ConnectionCard, LegRow, LiveStatus, RouteLine } from "./parts";
 import {
   buildReplayPayload,
   formatIstTime,
+  isInsufficient,
   isOffPlan,
   journeyRows,
+  outageStartIso,
   percent,
   routeStations,
   stateCopy,
@@ -107,6 +110,11 @@ function Summary({ trip, verdict }: { trip: Trip; verdict: Verdict | null }) {
   const copy = stateCopy(trip.alertState, focus?.station ?? "", changes);
   const makeAll = percent(1 - verdict.missProbability);
   const decided = trip.alertState === "MADE" || trip.alertState === "MISSED";
+  // A change still waiting for its trains' data has no estimate yet; when every open change is
+  // waiting, a big "100%" would be a guess dressed as a number.
+  const open = verdict.connections.filter((c) => c.state !== "MADE" && c.state !== "MISSED");
+  const waiting = open.filter(isInsufficient);
+  const noEstimate = open.length > 0 && waiting.length === open.length;
   const tone =
     trip.alertState === "ON_TRACK" || trip.alertState === "MADE"
       ? "text-ok"
@@ -128,10 +136,23 @@ function Summary({ trip, verdict }: { trip: Trip; verdict: Verdict | null }) {
           <p className="text-xs font-semibold tracking-[0.18em] text-muted-foreground uppercase">
             {changes > 1 ? "Chance of making every change" : "Chance of making it"}
           </p>
-          <p className={cn("font-display text-6xl leading-none font-bold tabular-nums", tone)}>
-            <AnimatedNumber value={makeAll} />%
-          </p>
-          <Progress value={makeAll} aria-label="Chance of making every change" />
+          {noEstimate ? (
+            <p className="text-base text-muted-foreground">
+              Waiting for live data from the trains. The chance appears once they report.
+            </p>
+          ) : (
+            <>
+              <p className={cn("font-display text-6xl leading-none font-bold tabular-nums", tone)}>
+                <AnimatedNumber value={makeAll} />%
+              </p>
+              <Progress value={makeAll} aria-label="Chance of making every change" />
+              {waiting.length > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  Still waiting for data at {waiting.map((c) => c.station).join(", ")}.
+                </p>
+              )}
+            </>
+          )}
           {focus?.decideBy && (
             <p className="pt-1 text-sm">
               Decide by{" "}
@@ -148,7 +169,9 @@ function Summary({ trip, verdict }: { trip: Trip; verdict: Verdict | null }) {
 }
 
 function AlertsCard({ trip, ownerKey }: { trip: Trip; ownerKey: string | null }) {
-  const { email, telegramChatId } = trip.contact;
+  const { email, telegramChatId, callConsent } = trip.contact;
+  // The API leaves the number out and says only whether calls are on.
+  const calls = callConsent === true;
   return (
     <Card className="gap-3">
       <CardHeader>
@@ -177,7 +200,18 @@ function AlertsCard({ trip, ownerKey }: { trip: Trip; ownerKey: string | null })
             </p>
           </div>
         )}
-        {!email && !telegramChatId && (
+        {calls && (
+          <div className="flex items-start gap-2">
+            <PhoneCall aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+            <p>
+              Voice call to your phone
+              <span className="block text-muted-foreground">
+                Only when the connection turns risky. At most 2 calls per journey.
+              </span>
+            </p>
+          </div>
+        )}
+        {!email && !telegramChatId && !calls && (
           <p className="text-muted-foreground">No alerts set. Keep this page open.</p>
         )}
         <p className="text-xs text-muted-foreground">At most {4} alerts per journey.</p>
@@ -315,8 +349,23 @@ function PhoneGpsCard({
       return;
     }
     setSending(true);
+    // The browser's timeout starts only once the permission prompt is answered; an ignored
+    // prompt would leave the button spinning for good.
+    let settled = false;
+    const watchdog = window.setTimeout(() => {
+      settled = true;
+      setSending(false);
+      toast.error("Couldn't read your location in time. Allow location access and try again.");
+    }, 30_000);
+    const settle = () => {
+      if (settled) return false;
+      settled = true;
+      window.clearTimeout(watchdog);
+      return true;
+    };
     navigator.geolocation.getCurrentPosition(
       async (position) => {
+        if (!settle()) return;
         try {
           const accepted = await api.postLocation(tripId, key, {
             latitude: position.coords.latitude,
@@ -340,6 +389,7 @@ function PhoneGpsCard({
         }
       },
       (geoError) => {
+        if (!settle()) return;
         toast.error(`Couldn't read your location: ${geoError.message}`);
         setSending(false);
       },
@@ -422,7 +472,7 @@ function NightHistory({
 
 function DemoTools({ trip, verdict }: { trip: Trip; verdict: Verdict | null }) {
   const [outage, setOutage] = useState(false);
-  const payload = buildReplayPayload(trip, outage, verdict?.updatedAt ?? trip.createdAt);
+  const payload = buildReplayPayload(trip, outage, outageStartIso(trip, verdict));
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(payload);
@@ -476,7 +526,6 @@ export function VerdictPage() {
   const { tripId = "" } = useParams();
   const ownerKey = ownerKeyFrom(useLocation().hash);
   const live = useLiveTrip(tripId);
-  const now = useNow();
   const [selected, setSelected] = useState<number | null>(null);
   // Wide screens keep the extras in the sticky side column; narrow ones put them after the trains.
   const wide = useMediaQuery("(min-width: 1024px)");
@@ -538,7 +587,6 @@ export function VerdictPage() {
         <RouteLine stations={routeStations(trip)} />
         <LiveStatus
           lastFetchedAt={live.lastFetchedAt}
-          now={now}
           refreshing={live.refreshing}
           failing={live.error !== null}
           paused={snapshot !== undefined}

@@ -40,9 +40,13 @@ export function TrainField({
 
   useEffect(() => {
     let mounted = true;
-    void loadTrains().then((loaded) => {
-      if (mounted) setTrains(loaded);
-    });
+    // Without the directory the field still takes a typed train number.
+    loadTrains().then(
+      (loaded) => {
+        if (mounted) setTrains(loaded);
+      },
+      () => {},
+    );
     return () => {
       mounted = false;
     };
@@ -65,6 +69,9 @@ export function TrainField({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // Home and End move the caret, not the highlight; Enter with no list submits the form.
+    if (event.key === "Home" || event.key === "End") event.stopPropagation();
+    if (event.key === "Enter" && !showList) event.stopPropagation();
     if (event.key === "ArrowDown" && !open && query && suggestions.length > 0) {
       event.preventDefault();
       setOpen(true);

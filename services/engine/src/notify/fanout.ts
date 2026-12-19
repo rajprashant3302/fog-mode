@@ -4,15 +4,13 @@
  * Uses `Promise.allSettled` so all active channels run at the same time without waiting for
  * any reply, and a failure in one channel never blocks or crashes the others.
  */
-import type { ConnectionRiskChanged, Trip } from "@fogmode/contracts";
+import type { AlertState, ConnectionRiskChanged, Trip } from "@fogmode/contracts";
 import { renderCallText, renderMessage } from "../alerts/messages";
-import { FINAL_STATES } from "../alerts/states";
 import { logger } from "../lib/observability";
 import type { VoiceCallRecord, VoiceCallsStore } from "../storage/voice-calls";
 import type { UserAlerts } from "./sns";
 import type { CallProvider, PlaceCallResult } from "./voice";
 
-export const MAX_CALLS_PER_ALERT = 1;
 export const MAX_CALLS_PER_TRIP = 2;
 
 export type MessageChannelResult =
@@ -40,27 +38,39 @@ export function alertCallKey(change: ConnectionRiskChanged): string {
   return `${change.now}:${change.state}:${change.recommendedTrain ?? "none"}`;
 }
 
+/** How bad each open state is; final states and "no verdict yet" count as calm. */
+const SEVERITY: Partial<Record<AlertState, number>> = {
+  ON_TRACK: 0,
+  WATCH: 1,
+  AT_RISK: 2,
+  LIKELY_MISSED: 3,
+};
+
+/**
+ * A call wakes the passenger and a trip gets only MAX_CALLS_PER_TRIP, so ring only on bad news:
+ * the connection got worse and is now at risk, or the plan B changed while it is at risk.
+ * Improvements and WATCH go by message, as alerts/policy.ts pushes them.
+ */
 export function shouldPlaceVoiceCall(change: ConnectionRiskChanged): boolean {
-  const stateChanged = change.previousState !== change.state;
-  if (stateChanged && (change.state === "AT_RISK" || change.state === "LIKELY_MISSED")) {
-    return true;
-  }
-  const recommendedChanged =
-    change.previousState !== null &&
-    !FINAL_STATES.has(change.state) &&
-    change.previousRecommendedTrain !== change.recommendedTrain;
-  return recommendedChanged && change.state !== "ON_TRACK";
+  if (change.state !== "AT_RISK" && change.state !== "LIKELY_MISSED") return false;
+  const before = change.previousState === null ? 0 : (SEVERITY[change.previousState] ?? 0);
+  if ((SEVERITY[change.state] ?? 0) > before) return true;
+  return (
+    change.previousState !== null && change.previousRecommendedTrain !== change.recommendedTrain
+  );
 }
 
+/**
+ * Calls go only to listed numbers: anyone can type a number into a trip, and nothing proves it
+ * is theirs. In prod, "*" opens calls to every number, as an explicit choice.
+ */
 function isPhoneAllowed(
   phone: string,
   stage: string | undefined,
   allowedNumbers: readonly string[] | undefined,
 ): boolean {
   const list = allowedNumbers ?? [];
-  if (stage === "prod") {
-    return list.length === 0 || list.includes(phone);
-  }
+  if (stage === "prod" && list.includes("*")) return true;
   return list.includes(phone);
 }
 
@@ -170,7 +180,13 @@ async function placeGuardedVoiceCall(input: FanOutInput): Promise<PlaceCallResul
     }
   }
 
-  const callText = renderCallText(change, trip);
+  // A provider that can't speak the passenger's language calls in English rather than not at all.
+  const language = trip.contact.language ?? "en";
+  const spoken = callProvider.speaks?.(language) === false ? "en" : language;
+  const callText = renderCallText(change, {
+    ...trip,
+    contact: { ...trip.contact, language: spoken },
+  });
   return callProvider.placeCall({
     tripId: trip.tripId,
     toNumber: phone,

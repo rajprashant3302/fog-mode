@@ -79,6 +79,22 @@ jobs:
           sync "/fogmode/$ENVIRONMENT/railradar-api-key" "$RAILRADAR_API_KEY" RAILRADAR_API_KEY
           sync "/fogmode/$ENVIRONMENT/telegram-bot-token" "$TELEGRAM_BOT_TOKEN" TELEGRAM_BOT_TOKEN
 
+      # The session-signing key is made here once, at random, and kept across deploys. To sign
+      # everyone out, delete the parameter and redeploy. Without --overwrite the put fails if the
+      # key already exists, so two deploys can't race to replace it.
+      - name: Create the JWT signing key if missing
+        run: |
+          name="/fogmode/$ENVIRONMENT/jwt-secret"
+          if aws ssm put-parameter --name "$name" --type SecureString \
+              --value "$(openssl rand -hex 32)" > /dev/null 2> put-error.txt; then
+            echo "$name created."
+          elif grep -q ParameterAlreadyExists put-error.txt; then
+            echo "$name already exists; kept."
+          else
+            cat put-error.txt >&2
+            exit 1
+          fi
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
@@ -94,11 +110,11 @@ jobs:
 
       - name: terraform plan
         working-directory: infra/terraform
-        run: terraform plan -var-file="envs/$ENVIRONMENT.tfvars" -out=tfplan
+        run: terraform plan -lock-timeout=10m -var-file="envs/$ENVIRONMENT.tfvars" -out=tfplan
 
       - name: terraform apply
         working-directory: infra/terraform
-        run: terraform apply -auto-approve tfplan
+        run: terraform apply -lock-timeout=10m -auto-approve tfplan
 
       - name: Read outputs
         id: outputs

@@ -91,7 +91,7 @@ describe("telegram-notifier handler", () => {
   it("fails the invocation when Telegram stays down, so Lambda retries it later", async () => {
     const send = vi
       .fn<() => Promise<void>>()
-      .mockRejectedValue(new TelegramError("Telegram unreachable: TimeoutError"));
+      .mockRejectedValue(new TelegramError("Telegram unreachable: TypeError"));
     const sleep = vi.fn(async () => {});
 
     await expect(
@@ -105,6 +105,23 @@ describe("telegram-notifier handler", () => {
       ),
     ).rejects.toThrow("Lambda will retry");
     expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it("never resends after a timeout, which Telegram may have delivered", async () => {
+    const send = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValue(
+        new TelegramError("Telegram unreachable: TimeoutError", undefined, undefined, true),
+      );
+    const sleep = vi.fn(async () => {});
+
+    const result = await forwardTelegramAlerts(
+      makeSnsEvent([{ chatId: "987654", message: "Test alert", tripId: "trip_1" }]),
+      { getBotToken: async () => "bot-token-xyz", send, sleep },
+    );
+
+    expect(result).toEqual({ sent: 0, failed: 1 });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("logs and moves on when the chat can't be reached (a retry wouldn't help)", async () => {

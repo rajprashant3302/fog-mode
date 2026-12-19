@@ -20,7 +20,7 @@ export interface ExceptionEvaluation {
   notes: string[];
 }
 
-const ISO_TIMESTAMP_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})/;
+const ISO_TIMESTAMP_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})/;
 const SKIP_WORD_RE =
   /\b(skip|skips|skipped|bypass|bypasses|bypassed|omit|omits|omitted|not stopping)\b/i;
 
@@ -161,9 +161,15 @@ export function evaluateExceptions(input: ExceptionInput): ExceptionEvaluation {
           );
         }
       } else if (exc.type === "rescheduled") {
+        // A time in the text is the new departure from the station the exception names, or from
+        // the origin when it names none: the change station's own departure only if it is that.
         const isoMatch = exc.details?.match(ISO_TIMESTAMP_RE);
-        if (isoMatch) {
+        const where = exc.stationCode ?? originCode(leg2Update);
+        const shift = isoMatch && where ? shiftMinutes(leg2Update, where, isoMatch[0]) : null;
+        if (isoMatch && where === station) {
           rescheduledDepartureIso = isoMatch[0];
+        } else if (shift !== null && shift > 0) {
+          rescheduledDelayMinutes = shift;
         } else if (leg2Update.delayMinutes !== null && leg2Update.delayMinutes > 0) {
           rescheduledDelayMinutes = leg2Update.delayMinutes;
         }
@@ -183,4 +189,18 @@ export function evaluateExceptions(input: ExceptionInput): ExceptionEvaluation {
     rescheduledDelayMinutes,
     notes,
   };
+}
+
+function originCode(update: TrainRunUpdated): string | undefined {
+  let origin: TrainRunUpdated["stops"][number] | undefined;
+  for (const stop of update.stops) if (!origin || stop.sequence < origin.sequence) origin = stop;
+  return origin?.code;
+}
+
+/** How far a reschedule moved the train's departure from `stationCode`, in minutes. */
+function shiftMinutes(update: TrainRunUpdated, stationCode: string, newIso: string): number | null {
+  const stop = update.stops.find((candidate) => candidate.code === stationCode);
+  const scheduled = stop?.scheduledDeparture ?? stop?.scheduledArrival;
+  if (!scheduled) return null;
+  return Math.round((Date.parse(newIso) - Date.parse(scheduled)) / 60_000);
 }

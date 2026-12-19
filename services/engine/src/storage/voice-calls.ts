@@ -64,6 +64,9 @@ const VOICE_STATUS_METRIC: Partial<Record<VoiceCallStatus, string>> = {
   failed: "VoiceCallFailed",
 };
 
+/** Call records hold a phone number: keep them a week, long enough to answer "why did it ring". */
+const KEEP_CALL_RECORDS_SECONDS = 7 * 86_400;
+
 function formatEventTimestamp(value: number | string | undefined): string {
   if (typeof value === "number" && Number.isFinite(value)) return new Date(value).toISOString();
   if (typeof value === "string" && value.trim() !== "") return value;
@@ -84,16 +87,27 @@ export class VoiceCallsStore {
         ExpressionAttributeValues: { ":tripId": tripId },
       }),
     );
-    return (response.Items ?? []) as VoiceCallRecord[];
+    // Attempts without a provider id are stored without the attribute (see recordCallAttempt).
+    return (response.Items ?? []).map((item) => ({
+      providerCallId: null,
+      ...item,
+    })) as VoiceCallRecord[];
   }
 
+  /**
+   * providerCallId keys the by-provider-call-id index, so it must be a string or absent:
+   * DynamoDB rejects a null index key, which would lose every skipped or failed attempt.
+   */
   async recordCallAttempt(
     attempt: Omit<VoiceCallRecord, "lastEventType" | "statusEvents">,
   ): Promise<void> {
-    const item: VoiceCallRecord = {
-      ...attempt,
+    const { providerCallId, ...rest } = attempt;
+    const item = {
+      ...rest,
+      ...(providerCallId ? { providerCallId } : {}),
       lastEventType: null,
       statusEvents: [],
+      expiresAt: attempt.expiresAt ?? Math.floor(Date.now() / 1000) + KEEP_CALL_RECORDS_SECONDS,
     };
     await this.db.send(new PutCommand({ TableName: this.tableName, Item: item }));
   }

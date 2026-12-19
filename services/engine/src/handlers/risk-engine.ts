@@ -31,10 +31,8 @@ import { MetricUnit } from "@aws-lambda-powertools/metrics";
 import { logMetrics } from "@aws-lambda-powertools/metrics/middleware";
 import { getParameter } from "@aws-lambda-powertools/parameters/ssm";
 import { captureLambdaHandler } from "@aws-lambda-powertools/tracer/middleware";
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SNSClient } from "@aws-sdk/client-sns";
-import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import {
   DETAIL_TYPE,
   SCHEMA_VERSION,
@@ -54,6 +52,7 @@ import { logger, METRIC, metrics, tracer } from "../lib/observability";
 import { fanOutAlerts } from "../notify/fanout";
 import { UserAlerts } from "../notify/sns";
 import { type CallProvider, createDefaultCallProvider } from "../notify/voice";
+import { createDocumentClient } from "../storage/dynamo";
 import { TrainRunsReader } from "../storage/train-runs";
 import { TripsStore } from "../storage/trips";
 import { VoiceCallsStore } from "../storage/voice-calls";
@@ -78,15 +77,21 @@ let cachedDeps: EngineDeps | undefined;
 function getDeps(): EngineDeps {
   if (cachedDeps) return cachedDeps;
   const settings = getSettings();
-  const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+  const db = createDocumentClient();
   const voiceCalls = settings.voiceCallsTableName
     ? new VoiceCallsStore(settings.voiceCallsTableName, db)
     : undefined;
   cachedDeps = {
     trips: new TripsStore(settings.tripsTableName, db),
     trainRuns: new TrainRunsReader(settings.trainRunsTableName, db),
-    publisher: new EventPublisher(settings.eventBusName, new EventBridgeClient({})),
-    alerts: new UserAlerts(settings.userAlertsTopicArn, new SNSClient({})),
+    publisher: new EventPublisher(
+      settings.eventBusName,
+      tracer.captureAWSv3Client(new EventBridgeClient({})),
+    ),
+    alerts: new UserAlerts(
+      settings.userAlertsTopicArn,
+      tracer.captureAWSv3Client(new SNSClient({})),
+    ),
     voiceCalls,
     callProvider: createDefaultCallProvider({
       voiceProvider: settings.voiceProvider,

@@ -15,7 +15,7 @@ export interface Trip {
    */
   expiresAt: number;
   /**
-   * Where alerts go. The trips API masks both values in its responses (r***@example.com, ***789).
+   * Where alerts go. The trips API masks the email and chat id in its responses (r***@example.com, ***789) and leaves the phone out: callConsent then says whether calls are on.
    */
   contact: {
     email: string | null;

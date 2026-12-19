@@ -20,6 +20,11 @@ locals {
   railradar_parameter_name = "/${var.project}/${var.environment}/railradar-api-key"
   railradar_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.railradar_parameter_name}"
 
+  # Session-signing key. The deploy workflow creates it once with a random value; it never
+  # enters Terraform state, and only the trips API can read it.
+  jwt_parameter_name = "/${var.project}/${var.environment}/jwt-secret"
+  jwt_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.jwt_parameter_name}"
+
   common_environment = {
     STAGE                       = var.environment
     POWERTOOLS_SERVICE_NAME     = "fogmode-ingest"
@@ -27,8 +32,6 @@ locals {
     EVENT_BUS_NAME              = var.event_bus_name
     TRIPS_TABLE_NAME            = var.trips_table_name
     TRAIN_RUNS_TABLE_NAME       = var.train_runs_table_name
-    USERS_TABLE_NAME            = aws_dynamodb_table.users.name
-    JWT_SECRET                  = var.jwt_secret
     RECORDINGS_BUCKET_NAME      = var.recordings_bucket_name
     RAILRADAR_API_KEY_PARAMETER = local.railradar_parameter_name
   }
@@ -38,9 +41,10 @@ locals {
 
 # Registered passenger accounts for JWT sign-in and saved alert contact defaults.
 resource "aws_dynamodb_table" "users" {
-  name         = "${var.name_prefix}-users"
-  billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "userId"
+  name                        = "${var.name_prefix}-users"
+  billing_mode                = "PAY_PER_REQUEST"
+  hash_key                    = "userId"
+  deletion_protection_enabled = var.data_protection
 
   attribute {
     name = "userId"
@@ -60,6 +64,10 @@ resource "aws_dynamodb_table" "users" {
       attribute_name = "email"
       key_type       = "HASH"
     }
+  }
+
+  point_in_time_recovery {
+    enabled = var.data_protection
   }
 
   server_side_encryption {
@@ -221,6 +229,13 @@ data "aws_iam_policy_document" "replayer" {
     ]
     resources = [var.train_runs_table_arn, "${var.train_runs_table_arn}/index/*"]
   }
+
+  # A replay from the start clears its trips' verdicts (TripsRepository.restartVerdict).
+  statement {
+    sid       = "RestartTripVerdicts"
+    actions   = ["dynamodb:UpdateItem"]
+    resources = [var.trips_table_arn]
+  }
 }
 
 module "replayer" {
@@ -244,6 +259,12 @@ data "aws_iam_policy_document" "trips_api" {
     data.aws_iam_policy_document.read_railradar_key.json,
     data.aws_iam_policy_document.publish_events.json,
   ]
+
+  statement {
+    sid       = "ReadJwtSecret"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.jwt_parameter_arn]
+  }
 
   statement {
     sid       = "Trips"
@@ -298,12 +319,18 @@ data "aws_iam_policy_document" "trips_api" {
 module "trips_api" {
   source = "../lambda-function"
 
-  function_name            = "${var.name_prefix}-trips-api"
-  description              = "Creates, reads and deletes trips; accepts phone location fixes; suggests stations."
-  source_dir               = "${var.dist_dir}/trips-api"
-  timeout                  = 29 # API Gateway gives up at 30 s; creating a trip makes ~10 RailRadar calls
-  environment              = local.common_environment
-  policy_json              = data.aws_iam_policy_document.trips_api.json
+  function_name = "${var.name_prefix}-trips-api"
+  description   = "Creates, reads and deletes trips; accepts phone location fixes; suggests stations."
+  source_dir    = "${var.dist_dir}/trips-api"
+  timeout       = 29 # API Gateway gives up at 30 s; creating a trip makes ~10 RailRadar calls
+  policy_json   = data.aws_iam_policy_document.trips_api.json
+
+  environment = merge(local.common_environment, {
+    USERS_TABLE_NAME     = aws_dynamodb_table.users.name
+    JWT_SECRET_PARAMETER = local.jwt_parameter_name
+    # Responses carry owner keys and session tokens; X-Ray would keep them for 30 days.
+    POWERTOOLS_TRACER_CAPTURE_RESPONSE = "false"
+  })
   permissions_boundary_arn = var.permissions_boundary_arn
   log_retention_days       = var.log_retention_days
   alarm_actions            = local.alarm_actions

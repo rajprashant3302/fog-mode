@@ -5,6 +5,12 @@
  */
 import type { Leg } from "./generated/trip";
 
+/**
+ * Starts a connection's reason when the engine had no data to estimate it from. The page reads
+ * it to show "waiting for data" rather than the placeholder probability.
+ */
+export const INSUFFICIENT_DATA_PREFIX = "Insufficient data:";
+
 export interface Connection {
   /** 0 for the first change of trains. */
   index: number;

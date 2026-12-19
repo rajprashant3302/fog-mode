@@ -28,6 +28,23 @@ aws_local dynamodb create-table \
   --global-secondary-indexes '[{"IndexName":"due-polls","KeySchema":[{"AttributeName":"pollStatus","KeyType":"HASH"},{"AttributeName":"nextPollAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"KEYS_ONLY"}}]' \
   --billing-mode PAY_PER_REQUEST >/dev/null 2>&1 || true
 
+aws_local dynamodb create-table \
+  --table-name fogmode-dev-users \
+  --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=email,AttributeType=S \
+  --key-schema AttributeName=userId,KeyType=HASH \
+  --global-secondary-indexes '[{"IndexName":"by-email","KeySchema":[{"AttributeName":"email","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}}]' \
+  --billing-mode PAY_PER_REQUEST >/dev/null 2>&1 || true
+
+aws_local dynamodb create-table \
+  --table-name fogmode-dev-voice-calls \
+  --attribute-definitions \
+    AttributeName=tripId,AttributeType=S \
+    AttributeName=alertKey,AttributeType=S \
+    AttributeName=providerCallId,AttributeType=S \
+  --key-schema AttributeName=tripId,KeyType=HASH AttributeName=alertKey,KeyType=RANGE \
+  --global-secondary-indexes '[{"IndexName":"by-provider-call-id","KeySchema":[{"AttributeName":"providerCallId","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}}]' \
+  --billing-mode PAY_PER_REQUEST >/dev/null 2>&1 || true
+
 echo "Creating S3 recordings bucket..."
 aws_local s3api create-bucket \
   --bucket fogmode-dev-recordings-000000000000-ap-south-1 \
@@ -46,6 +63,8 @@ put_param() {
 put_param /fogmode/dev/event-bus-name fogmode-dev
 put_param /fogmode/dev/trips-table-name fogmode-dev-trips
 put_param /fogmode/dev/train-runs-table-name fogmode-dev-train-runs
+put_param /fogmode/dev/users-table-name fogmode-dev-users
+put_param /fogmode/dev/voice-calls-table-name fogmode-dev-voice-calls
 put_param /fogmode/dev/recordings-bucket-name fogmode-dev-recordings-000000000000-ap-south-1
 put_param /fogmode/dev/ops-alerts-topic-arn arn:aws:sns:ap-south-1:000000000000:fogmode-dev-ops-alerts
 

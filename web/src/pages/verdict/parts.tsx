@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { useNow } from "@/lib/use-live-trip";
 import { cn } from "@/lib/utils";
 import type { JourneyRow } from "./verdict-view";
 import {
@@ -78,28 +79,32 @@ function agoLabel(from: Date, now: Date): string {
   return `${minutes} min ago`;
 }
 
+/**
+ * Only this line ticks each second, not the whole page. Screen readers hear the state ("Live",
+ * "Can't reach…") when it changes, never the seconds counting up.
+ */
 export function LiveStatus({
   lastFetchedAt,
-  now,
   refreshing,
   failing,
   paused,
   onRefresh,
 }: {
   lastFetchedAt: Date | null;
-  now: Date;
   refreshing: boolean;
   failing: boolean;
   paused: boolean;
   onRefresh: () => void;
 }) {
-  const label = paused
+  const now = useNow();
+  const status = paused
     ? "Paused while you look back"
     : failing
       ? "Can't reach Fog Mode, retrying"
       : lastFetchedAt
-        ? `Live · checked ${agoLabel(lastFetchedAt, now)}`
+        ? "Live"
         : "Connecting…";
+  const checked = !paused && !failing && lastFetchedAt ? agoLabel(lastFetchedAt, now) : null;
   return (
     <div className="flex items-center gap-2 text-sm text-muted-foreground">
       <span className="relative flex size-2.5" aria-hidden="true">
@@ -113,7 +118,10 @@ export function LiveStatus({
           )}
         />
       </span>
-      <span aria-live="polite">{label}</span>
+      <span>
+        <span aria-live="polite">{status}</span>
+        {checked && <span> · checked {checked}</span>}
+      </span>
       <Button
         variant="ghost"
         size="icon-sm"

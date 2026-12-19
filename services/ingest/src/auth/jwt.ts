@@ -11,6 +11,8 @@ export interface JwtClaims {
 }
 
 const DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60;
+/** Tolerated clock difference between the Lambdas that sign and verify. */
+const CLOCK_SKEW_SECONDS = 60;
 
 function signSegment(input: string, secret: string): string {
   return createHmac("sha256", secret).update(input).digest("base64url");
@@ -75,6 +77,9 @@ export function verifyJwt(
       return null;
     }
     if (payload.exp <= nowSeconds) return null;
+    // Nothing here signs a token that starts later or lives longer than a session.
+    if (payload.iat > nowSeconds + CLOCK_SKEW_SECONDS) return null;
+    if (payload.exp - payload.iat > DEFAULT_TTL_SECONDS) return null;
     return {
       sub: payload.sub,
       email: payload.email,

@@ -1,4 +1,4 @@
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { S3Client } from "@aws-sdk/client-s3";
 import {
@@ -6,6 +6,8 @@ import {
   GetCommand,
   PutCommand,
   QueryCommand,
+  TransactWriteCommand,
+  type TransactWriteCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 import type { ApiErrorBody, AuthResponse, CreatedTrip, PublicUser } from "@fogmode/contracts";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
@@ -30,7 +32,7 @@ const s3 = mockClient(S3Client);
 const eventBridge = mockClient(EventBridgeClient);
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
-const JWT_SECRET = "test-jwt-signing-secret";
+const JWT_SECRET = "test-jwt-signing-secret-of-32-chars-or-more";
 const NOW = new Date("2026-12-19T14:00:00Z");
 
 const LEG1 = liveData({
@@ -63,12 +65,40 @@ function setup() {
     return { Items: [] };
   });
 
+  // Email claim items live beside the users, keyed "EMAIL#<email>".
+  const claims = new Map<string, Record<string, unknown>>();
+
   ddb.on(GetCommand).callsFake(async (input) => {
     const userId = input.Key?.userId;
     if (typeof userId === "string") {
-      return { Item: usersById.get(userId) };
+      return { Item: claims.get(userId) ?? usersById.get(userId) };
     }
     return { Item: undefined };
+  });
+
+  // All-or-nothing, failing the way DynamoDB does when a condition on a claim fails.
+  ddb.on(TransactWriteCommand).callsFake(async (input: TransactWriteCommandInput) => {
+    const puts = (input.TransactItems ?? []).map(
+      (entry) => (entry.Put?.Item ?? {}) as Record<string, unknown>,
+    );
+    const reasons = puts.map((item) =>
+      claims.has(String(item.userId)) || usersById.has(String(item.userId))
+        ? { Code: "ConditionalCheckFailed" }
+        : { Code: "None" },
+    );
+    if (reasons.some((reason) => reason.Code !== "None")) {
+      throw new TransactionCanceledException({
+        message: "Transaction cancelled",
+        $metadata: {},
+        CancellationReasons: reasons,
+      });
+    }
+    for (const item of puts) {
+      const key = String(item.userId);
+      if (key.startsWith("EMAIL#")) claims.set(key, item);
+      else usersById.set(key, item as unknown as UserRecord);
+    }
+    return {};
   });
 
   ddb.on(PutCommand).callsFake(async (input) => {
@@ -166,9 +196,44 @@ describe("password and JWT helpers", () => {
     expect(verifyJwt(token, "wrong-secret", 1020)).toBeNull();
     expect(verifyJwt(token, JWT_SECRET, 1060)).toBeNull();
   });
+
+  it("rejects tokens that start in the future or outlive a session", () => {
+    const subject = { sub: "u-1", email: "a@b.com", name: "Ravi" };
+    const tooLong = signJwt(subject, JWT_SECRET, { nowSeconds: 1000, ttlSeconds: 400 * 86_400 });
+    expect(verifyJwt(tooLong, JWT_SECRET, 1020)).toBeNull();
+    const future = signJwt(subject, JWT_SECRET, { nowSeconds: 5000, ttlSeconds: 60 });
+    expect(verifyJwt(future, JWT_SECRET, 1000)).toBeNull();
+  });
+
+  it("refuses to sign with a short secret", async () => {
+    const users = {
+      create: async () => {},
+      get: async () => undefined,
+      getByEmail: async () => undefined,
+    };
+    const auth = new AuthService({ users, jwtSecret: async () => "short" });
+    await expect(
+      auth.signup({ name: "Ravi", email: "ravi@example.com", password: "fog-secret-123" }),
+    ).rejects.toThrow(/at least 32 characters/);
+  });
 });
 
 describe("auth API and JWT-authenticated trip creation", () => {
+  it("lets only one of two simultaneous signups have an email", async () => {
+    const { route, usersById } = setup();
+    // The by-email index lags, so neither signup sees the other one there.
+    ddb.on(QueryCommand).resolves({ Items: [] });
+    const signup = (name: string) =>
+      route(
+        event("POST /auth/signup", { name, email: "Same@Example.com", password: "fog-secret-123" }),
+      );
+
+    const statuses = (await Promise.all([signup("Ravi"), signup("Asha")])).map((r) => r.statusCode);
+
+    expect(statuses.sort()).toEqual([201, 409]);
+    expect(usersById.size).toBe(1);
+  });
+
   it("signs up a user in the Users table, logs in with JWT, and checks /auth/me", async () => {
     const { route, usersById } = setup();
 

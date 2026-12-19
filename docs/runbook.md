@@ -78,7 +78,8 @@ alert. AWS emails it a confirmation link after the first deploy.
 ### 3. First deploy
 
 Push to `main`, or Actions → Deploy → Run workflow. The deploy copies the secrets into SSM
-Parameter Store (`/fogmode/<env>/railradar-api-key`, `/fogmode/<env>/telegram-bot-token`), runs
+Parameter Store (`/fogmode/<env>/railradar-api-key`, `/fogmode/<env>/telegram-bot-token`),
+creates a random session-signing key at `/fogmode/<env>/jwt-secret` if there is none, runs
 `terraform plan` and `apply`, builds the web app against the new API, uploads it, and smoke-tests
 the site and the API. The job summary links both. Approve the prod job when it asks.
 
@@ -118,6 +119,9 @@ CLI gives up after 60 s and starts the same replay again.
 
 - Create the demo trip first (on the web app, for the recorded date), so the replay has a trip to
   update. Its runs stop being polled once their connection time has passed.
+- A replay from the start clears the verdict, state and push count of every trip watching its
+  runs, so the night plays out from scratch (and its alerts are sent again). A resume with
+  `"from"` keeps them.
 - Runs the poller is still polling live are skipped, and listed in `skippedRuns`.
 - At `"speed": 120` a 6-hour night takes 3 minutes. If the result says `"finished": false`,
   invoke again with `"from"` set to its `resumeFrom`.

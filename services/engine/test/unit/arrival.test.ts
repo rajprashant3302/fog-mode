@@ -129,6 +129,29 @@ describe("arrival model A1", () => {
     expect(phoneWidth).toBeLessThan(staleWidth);
   });
 
+  it("adds no silence penalty when nothing has been observed yet", () => {
+    // Hours after the origin, every stop is "due" but there is no report to be overdue from.
+    const schedule = makeUpdate({
+      source: "schedule",
+      observedAt: null,
+      delayMinutes: null,
+      lastStation: null,
+      stops: [
+        { ...makeUpdate().stops[0], actualArrival: null, actualDeparture: null } as never,
+        makeUpdate().stops[1] as never,
+      ],
+    });
+    const samples = sampleArrivalDelays({
+      update: schedule,
+      changeStation: "CHG",
+      now: parseIso("2026-12-18T21:00:00+05:30"),
+      fogFactors: unitFog,
+      random: seededRandom("trip_1", "2026-12-18T21:00:00+05:30"),
+    });
+    // Centred on the timetable (no profile), not 50 minutes late from STN1's 20:05.
+    expect(Math.abs(percentile(samples, 0.5))).toBeLessThan(10);
+  });
+
   it("widens further for schedule-only data with no observations yet", () => {
     const now = parseIso("2026-12-18T21:00:00+05:30");
     const freshSamples = sampleArrivalDelays({

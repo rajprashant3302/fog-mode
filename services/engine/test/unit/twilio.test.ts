@@ -139,14 +139,21 @@ describe("TwilioCallProvider", () => {
     );
     expect(ddbMock.commandCalls(PutCommand)[0]?.args[0].input.Item).toMatchObject({
       status: "skipped",
-      providerCallId: null,
+      expiresAt: expect.any(Number), // no providerCallId: a null index key is rejected
     });
   });
 
   it("records failed status without leaking authToken when Twilio returns an error", async () => {
     const fetchMock = vi.fn<typeof fetch>(
       async () =>
-        new Response(JSON.stringify({ message: "Number is unverified" }), { status: 400 }),
+        new Response(
+          JSON.stringify({
+            code: 21219,
+            message:
+              "The number +919876543210 is unverified. Trial accounts may only call verified numbers.",
+          }),
+          { status: 400 },
+        ),
     );
     const errorSpy = vi.spyOn(logger, "error");
     const store = new VoiceCallsStore(
@@ -167,12 +174,15 @@ describe("TwilioCallProvider", () => {
     expect(result).toEqual({
       status: "failed",
       providerCallId: null,
-      reason: "Twilio answered HTTP 400: Number is unverified",
+      reason:
+        "Twilio answered HTTP 400: The number [number] is unverified. Trial accounts may only call verified numbers.",
     });
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain("super-secret-token");
+    // The passenger's number stays out of logs and the stored reason.
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain("9876543210");
     expect(ddbMock.commandCalls(PutCommand)[0]?.args[0].input.Item).toMatchObject({
       status: "failed",
-      providerCallId: null,
+      expiresAt: expect.any(Number),
     });
   });
 

@@ -24,23 +24,25 @@ locals {
 
   # Both functions read all of these at start-up (src/lib/config.ts).
   common_environment = {
-    STAGE                        = var.environment
-    POWERTOOLS_SERVICE_NAME      = "fogmode-engine"
-    POWERTOOLS_LOG_LEVEL         = var.log_level
-    EVENT_BUS_NAME               = var.event_bus_name
-    TRIPS_TABLE_NAME             = var.trips_table_name
-    TRAIN_RUNS_TABLE_NAME        = var.train_runs_table_name
-    USER_ALERTS_TOPIC_ARN        = aws_sns_topic.user_alerts.arn
-    TELEGRAM_BOT_TOKEN_PARAMETER = local.telegram_parameter_name
-    VOICE_CALLS_TABLE_NAME       = aws_dynamodb_table.voice_calls.name
-    VOICE_PROVIDER               = var.voice_provider
-    VOICE_ALLOWED_NUMBERS        = var.voice_allowed_numbers
-    VOICE_ORIGINATION_IDENTITY   = var.voice_origination_identity
-    VOICE_CONFIGURATION_SET_NAME = var.voice_configuration_set_name
-    TWILIO_ACCOUNT_SID           = var.twilio_account_sid
-    TWILIO_FROM_NUMBER           = var.twilio_from_number
-    TWILIO_TWIML_URL             = var.twilio_twiml_url
-    TWILIO_AUTH_TOKEN_PARAMETER  = local.twilio_parameter_name
+    STAGE                   = var.environment
+    POWERTOOLS_SERVICE_NAME = "fogmode-engine"
+    POWERTOOLS_LOG_LEVEL    = var.log_level
+    # X-Ray would store each outbound URL, and Telegram's carries the bot token (/bot<token>/).
+    POWERTOOLS_TRACER_CAPTURE_HTTPS_REQUESTS = "false"
+    EVENT_BUS_NAME                           = var.event_bus_name
+    TRIPS_TABLE_NAME                         = var.trips_table_name
+    TRAIN_RUNS_TABLE_NAME                    = var.train_runs_table_name
+    USER_ALERTS_TOPIC_ARN                    = aws_sns_topic.user_alerts.arn
+    TELEGRAM_BOT_TOKEN_PARAMETER             = local.telegram_parameter_name
+    VOICE_CALLS_TABLE_NAME                   = aws_dynamodb_table.voice_calls.name
+    VOICE_PROVIDER                           = var.voice_provider
+    VOICE_ALLOWED_NUMBERS                    = var.voice_allowed_numbers
+    VOICE_ORIGINATION_IDENTITY               = var.voice_origination_identity
+    VOICE_CONFIGURATION_SET_NAME             = var.voice_configuration_set_name
+    TWILIO_ACCOUNT_SID                       = var.twilio_account_sid
+    TWILIO_FROM_NUMBER                       = var.twilio_from_number
+    TWILIO_TWIML_URL                         = var.twilio_twiml_url
+    TWILIO_AUTH_TOKEN_PARAMETER              = local.twilio_parameter_name
   }
 
   alarm_actions = [var.ops_alerts_topic_arn]
@@ -56,10 +58,11 @@ resource "aws_sns_topic" "user_alerts" {
 
 # Audit trail and dedupe guard for outbound voice calls (at most 1 per alert, 2 per trip).
 resource "aws_dynamodb_table" "voice_calls" {
-  name         = "${var.name_prefix}-voice-calls"
-  billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "tripId"
-  range_key    = "alertKey"
+  name                        = "${var.name_prefix}-voice-calls"
+  billing_mode                = "PAY_PER_REQUEST"
+  hash_key                    = "tripId"
+  range_key                   = "alertKey"
+  deletion_protection_enabled = var.data_protection
 
   attribute {
     name = "tripId"
@@ -372,7 +375,7 @@ resource "aws_cloudwatch_metric_alarm" "alert_delivery" {
   alarm_description   = "Passenger alerts could not be published. Check the risk engine logs."
   namespace           = "FogMode"
   metric_name         = "AlertDeliveryFailed"
-  dimensions          = { service = "fogmode-engine" }
+  dimensions          = { service = "fogmode-engine", stage = var.environment }
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1

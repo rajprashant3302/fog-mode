@@ -52,7 +52,10 @@ export class EventPublisher {
     private readonly client: EventBridgeClient = new EventBridgeClient({}),
   ) {}
 
-  /** Send events in as few calls as the PutEvents limits allow. Throws if any entry fails. */
+  /**
+   * Send events in as few calls as the PutEvents limits allow. Every batch is sent even if an
+   * earlier one partly failed; then it throws if any entry failed.
+   */
   async publish(detailType: string, details: readonly object[]): Promise<void> {
     const entries = details.map((detail) => ({
       EventBusName: this.busName,
@@ -60,16 +63,18 @@ export class EventPublisher {
       DetailType: detailType,
       Detail: JSON.stringify(detail),
     }));
+    let failed = 0;
+    const codes = new Set<string>();
     for (const batch of batches(entries)) {
       const response = await this.client.send(new PutEventsCommand({ Entries: batch }));
-      if (response.FailedEntryCount) {
-        const codes = new Set(
-          (response.Entries ?? []).flatMap((e) => (e.ErrorCode ? [e.ErrorCode] : [])),
-        );
-        throw new EventPublishError(
-          `${response.FailedEntryCount} ${detailType} events failed: ${[...codes].sort().join(", ")}`,
-        );
-      }
+      if (!response.FailedEntryCount) continue;
+      failed += response.FailedEntryCount;
+      for (const entry of response.Entries ?? []) if (entry.ErrorCode) codes.add(entry.ErrorCode);
+    }
+    if (failed > 0) {
+      throw new EventPublishError(
+        `${failed} ${detailType} events failed: ${[...codes].sort().join(", ")}`,
+      );
     }
   }
 }

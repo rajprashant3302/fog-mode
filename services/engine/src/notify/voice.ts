@@ -5,10 +5,9 @@
  * Polly voices:
  * - Indian English (`en-IN`): `RAVEENA` (Standard Indian English voice, supported in both Amazon
  *   Polly and the `SendVoiceMessage` `VoiceId` enum).
- * - Hindi (`hi-IN`): `ADITI` (Amazon Polly's Standard bilingual `hi-IN` / `en-IN` voice, chosen
- *   because she speaks Devanagari Hindi and keeps embedded Latin train numbers/station codes
- *   natural; note `@aws-sdk/client-pinpoint-sms-voice-v2`'s `VoiceId` enum currently omits
- *   `ADITI` and `KAJAL`, so `voiceIds.hi` can override if needed).
+ * - Hindi: none. `SendVoiceMessage` accepts only its `VoiceId` enum, which has no Hindi voice
+ *   (Polly's ADITI and KAJAL are not in it), so this provider speaks only English and Hindi
+ *   passengers get the English call. Twilio speaks Hindi through Polly.Aditi.
  */
 import { MetricUnit } from "@aws-lambda-powertools/metrics";
 import {
@@ -21,11 +20,11 @@ import type { CallLanguage, PollyLanguageCode } from "../alerts/messages";
 import { toIstIso } from "../lib/clock";
 import { logger, metrics } from "../lib/observability";
 import type { VoiceCallStatus, VoiceCallsStore } from "../storage/voice-calls";
+import { redactPhoneNumbers } from "./redact";
 import { TwilioCallProvider, type TwilioCallProviderConfig } from "./twilio";
 
-export const POLLY_VOICE_IDS: Record<CallLanguage, string> = {
+export const POLLY_VOICE_IDS: Partial<Record<CallLanguage, VoiceId>> = {
   en: VoiceId.RAVEENA,
-  hi: "ADITI",
 };
 
 export interface CallContext {
@@ -51,6 +50,8 @@ export interface PlaceCallResult {
 
 export interface CallProvider {
   placeCall(input: PlaceCallInput): Promise<PlaceCallResult>;
+  /** Whether it can speak this language; the call is in English when it can't. Default: yes. */
+  speaks?(language: CallLanguage): boolean;
 }
 
 export interface AwsVoiceProviderConfig {
@@ -58,7 +59,7 @@ export interface AwsVoiceProviderConfig {
   originationIdentity?: string;
   configurationSetName?: string;
   maxPricePerMinute?: string;
-  voiceIds?: Partial<Record<CallLanguage, string>>;
+  voiceIds?: Partial<Record<CallLanguage, VoiceId>>;
   store?: Pick<VoiceCallsStore, "recordCallAttempt">;
   clock?: () => Date;
 }
@@ -68,7 +69,7 @@ export class AwsEndUserMessagingVoiceProvider implements CallProvider {
   private readonly originationIdentity: string | undefined;
   private readonly configurationSetName: string | undefined;
   private readonly maxPricePerMinute: string | undefined;
-  private readonly voiceIds: Partial<Record<CallLanguage, string>>;
+  private readonly voiceIds: Partial<Record<CallLanguage, VoiceId>>;
   private readonly store: Pick<VoiceCallsStore, "recordCallAttempt"> | undefined;
   private readonly clock: () => Date;
 
@@ -82,9 +83,15 @@ export class AwsEndUserMessagingVoiceProvider implements CallProvider {
     this.clock = config.clock ?? (() => new Date());
   }
 
+  speaks(language: CallLanguage): boolean {
+    return (this.voiceIds[language] ?? POLLY_VOICE_IDS[language]) !== undefined;
+  }
+
   async placeCall(input: PlaceCallInput): Promise<PlaceCallResult> {
     const voiceId =
-      this.voiceIds[input.context.language] ?? POLLY_VOICE_IDS[input.context.language];
+      this.voiceIds[input.context.language] ??
+      POLLY_VOICE_IDS[input.context.language] ??
+      VoiceId.RAVEENA;
     const nowIso = toIstIso(this.clock());
 
     if (!this.originationIdentity) {
@@ -126,7 +133,7 @@ export class AwsEndUserMessagingVoiceProvider implements CallProvider {
           OriginationIdentity: this.originationIdentity,
           MessageBody: input.context.text,
           MessageBodyTextType: "TEXT",
-          VoiceId: voiceId as VoiceId,
+          VoiceId: voiceId,
           ...(this.configurationSetName ? { ConfigurationSetName: this.configurationSetName } : {}),
           ...(this.maxPricePerMinute ? { MaxPricePerMinute: this.maxPricePerMinute } : {}),
           Context: {
@@ -161,7 +168,7 @@ export class AwsEndUserMessagingVoiceProvider implements CallProvider {
 
       return { status: "initiated", providerCallId };
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = redactPhoneNumbers(error instanceof Error ? error.message : String(error));
       logger.error("Voice call failed", {
         tripId: input.tripId,
         alertKey: input.alertKey,

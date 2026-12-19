@@ -235,6 +235,25 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
     expect(result.kind).toBe("insufficient_data");
   });
 
+  it("calls the connection lost when the onward train is cancelled and no longer stops there", () => {
+    const now = parseIso("2026-12-18T21:00:00+05:30");
+    const result = simulateConnection(
+      firstInput({
+        trip: makeTrip(),
+        leg1Update: makeLeg1(),
+        leg2Update: makeLeg2({
+          stops: [],
+          exceptions: [{ type: "cancelled" }],
+        }),
+        now,
+      }),
+    );
+
+    expect(result).toMatchObject({ kind: "ok", missProbability: 1, immediateAlert: true });
+    // Backups are ranked from when train 1 gets in: 22:00 plus its 10 minutes' delay.
+    expect(result.kind === "ok" && result.arrivalRange.p50).toBe("2026-12-18T22:10:00+05:30");
+  });
+
   it("notes missing station profile when falling back to 12-minute transfer time", () => {
     const trip = makeTrip({ changeStation: "ZZZZ" });
     const now = parseIso("2026-12-18T21:00:00+05:30");

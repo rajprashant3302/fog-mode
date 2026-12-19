@@ -25,20 +25,29 @@ let stationsCache: Promise<StationEntry[]> | undefined;
 let trainsCache: Promise<TrainEntry[]> | undefined;
 
 export function loadStations(): Promise<StationEntry[]> {
-  stationsCache ??= import("../data/stations.json").then((mod) =>
-    (mod.default as RawStation[]).map(([code, name]) => ({ code, name })),
+  stationsCache ??= import("../data/stations.json").then(
+    (mod) => (mod.default as RawStation[]).map(([code, name]) => ({ code, name })),
+    (error: unknown) => {
+      stationsCache = undefined; // try again next time
+      throw error;
+    },
   );
   return stationsCache;
 }
 
 export function loadTrains(): Promise<TrainEntry[]> {
-  trainsCache ??= import("../data/trains.json").then((mod) =>
-    (mod.default as RawTrain[]).map(([number, name, fromCode, toCode]) => ({
-      number,
-      name,
-      fromCode,
-      toCode,
-    })),
+  trainsCache ??= import("../data/trains.json").then(
+    (mod) =>
+      (mod.default as RawTrain[]).map(([number, name, fromCode, toCode]) => ({
+        number,
+        name,
+        fromCode,
+        toCode,
+      })),
+    (error: unknown) => {
+      trainsCache = undefined; // try again next time
+      throw error;
+    },
   );
   return trainsCache;
 }
@@ -95,15 +104,6 @@ export function searchTrains(
   }
   ranked.sort((a, b) => a.rank - b.rank || a.entry.number.localeCompare(b.entry.number));
   return ranked.slice(0, limit).map((item) => item.entry);
-}
-
-export function findStation(
-  stations: readonly StationEntry[],
-  code: string,
-): StationEntry | undefined {
-  const normalized = code.trim().toUpperCase();
-  if (!normalized) return undefined;
-  return stations.find((station) => station.code === normalized);
 }
 
 export function findTrain(

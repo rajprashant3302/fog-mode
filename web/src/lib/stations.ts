@@ -49,11 +49,14 @@ export async function searchStations(
     ({ stations } = await api.searchStations(query, signal));
   } catch (error) {
     if (signal?.aborted) throw error;
+    // The API is down: answer from the bundled directory, but don't keep that answer.
     const directory = await loadStations();
-    stations = searchDirectoryStations(directory, query, 10).map((entry) => ({
+    const fallback = searchDirectoryStations(directory, query, 10).map((entry) => ({
       code: entry.code,
       name: entry.name,
     }));
+    for (const station of fallback) rememberStation(station);
+    return fallback;
   }
   for (const station of stations) rememberStation(station);
   if (answers.size >= MAX_CACHED_QUERIES) {

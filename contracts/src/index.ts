@@ -44,7 +44,7 @@ export type {
   Verdict,
 } from "./generated/trip";
 export type { TripTick } from "./generated/trip-tick";
-export { type Connection, connectionsOf } from "./journey";
+export { type Connection, connectionsOf, INSUFFICIENT_DATA_PREFIX } from "./journey";
 
 export const SCHEMA_VERSION = 2;
 

@@ -2,6 +2,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   PinpointSMSVoiceV2Client,
   SendVoiceMessageCommand,
+  VoiceId,
 } from "@aws-sdk/client-pinpoint-sms-voice-v2";
 import {
   DynamoDBDocumentClient,
@@ -120,7 +121,7 @@ describe("AwsEndUserMessagingVoiceProvider", () => {
     expect(metricSpy).toHaveBeenCalledWith("VoiceCallsInitiated", "Count", 1);
   });
 
-  it("uses ADITI for Hindi calls", async () => {
+  it("only ever sends a voice id SendVoiceMessage accepts, and says it can't speak Hindi", async () => {
     smsVoiceMock.on(SendVoiceMessageCommand).resolves({ MessageId: "voice-msg-hi-1" });
     const provider = new AwsEndUserMessagingVoiceProvider({
       client: new PinpointSMSVoiceV2Client({}),
@@ -128,12 +129,12 @@ describe("AwsEndUserMessagingVoiceProvider", () => {
       clock: () => NOW,
     });
 
-    const result = await provider.placeCall(makeInput("hi"));
-
-    expect(result).toEqual({ status: "initiated", providerCallId: "voice-msg-hi-1" });
-    expect(POLLY_VOICE_IDS.hi).toBe("ADITI");
+    expect(provider.speaks("en")).toBe(true);
+    expect(provider.speaks("hi")).toBe(false);
+    await provider.placeCall(makeInput("hi"));
     const sendInput = smsVoiceMock.commandCalls(SendVoiceMessageCommand)[0]?.args[0].input;
-    expect(sendInput?.VoiceId).toBe("ADITI");
+    expect(Object.values(VoiceId)).toContain(sendInput?.VoiceId);
+    for (const id of Object.values(POLLY_VOICE_IDS)) expect(Object.values(VoiceId)).toContain(id);
   });
 
   it("logs a clear error and skips when originationIdentity is missing", async () => {
@@ -164,7 +165,7 @@ describe("AwsEndUserMessagingVoiceProvider", () => {
       tripId: "trip_1",
       alertKey: "AT_RISK#54321",
       status: "skipped",
-      providerCallId: null,
+      expiresAt: expect.any(Number), // no providerCallId: a null index key is rejected
     });
   });
 
@@ -203,9 +204,13 @@ describe("AwsEndUserMessagingVoiceProvider", () => {
       tripId: "trip_1",
       alertKey: "AT_RISK#54321",
       status: "failed",
-      providerCallId: null,
+      expiresAt: expect.any(Number),
       reason: "Sandbox restriction",
     });
+    // by-provider-call-id is keyed on it, so it must be absent rather than null.
+    expect(ddbMock.commandCalls(PutCommand)[0]?.args[0].input.Item).not.toHaveProperty(
+      "providerCallId",
+    );
   });
 });
 

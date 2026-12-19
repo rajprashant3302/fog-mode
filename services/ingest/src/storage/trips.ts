@@ -3,7 +3,8 @@
  *
  * Ingest creates and deletes trips and owns every field except verdict, alertState and
  * pushCount, which only the engine writes (contracts/data/trip.schema.json). Never overwrite a
- * whole item after creation: update the fields you own, so an engine write is never lost.
+ * whole item after creation: update the fields you own, so an engine write is never lost. The
+ * one exception is restartVerdict, which the replayer uses to play a night from its start.
  *
  * The item also keeps ownerKeyHash (trips/owner-key.ts). Only getOwned returns it: get leaves it
  * out, so nothing that answers a reader can send it on by mistake.
@@ -15,6 +16,7 @@ import {
   GetCommand,
   PutCommand,
   ScanCommand,
+  UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { Trip } from "@fogmode/contracts";
 
@@ -67,6 +69,29 @@ export class TripsRepository {
       new DeleteCommand({ TableName: this.tableName, Key: { tripId }, ReturnValues: "ALL_OLD" }),
     );
     return response.Attributes !== undefined;
+  }
+
+  /**
+   * Clear the engine's verdict so the trip is evaluated afresh. A replayed night carries the
+   * recorded times, which are older than any verdict written since; the engine drops events older
+   * than the verdict, so without this a replay never moves the page. Resolves false if no trip.
+   */
+  async restartVerdict(tripId: string): Promise<boolean> {
+    try {
+      await this.db.send(
+        new UpdateCommand({
+          TableName: this.tableName,
+          Key: { tripId },
+          UpdateExpression: "SET verdict = :none, alertState = :none, pushCount = :zero",
+          ConditionExpression: "attribute_exists(tripId)",
+          ExpressionAttributeValues: { ":none": null, ":zero": 0 },
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof ConditionalCheckFailedException) return false;
+      throw error;
+    }
   }
 
   /** Trips with an open risk, and the runs they watch. A scan is fine at hackathon scale. */

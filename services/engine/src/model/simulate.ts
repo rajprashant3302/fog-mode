@@ -13,13 +13,14 @@
  * are non-negative. That is lower than the product of the per-connection chances when fog links
  * them, which is the point of simulating them together.
  */
-import type {
-  AlertState,
-  Connection,
-  ConnectionReference,
-  Stop,
-  TrainRunUpdated,
-  Trip,
+import {
+  type AlertState,
+  type Connection,
+  type ConnectionReference,
+  INSUFFICIENT_DATA_PREFIX,
+  type Stop,
+  type TrainRunUpdated,
+  type Trip,
 } from "@fogmode/contracts";
 import { minutesBetween, parseIso, toIstIso } from "../lib/clock";
 import { STATION_DEFAULTS, stationProfile } from "../stations/catalog";
@@ -177,12 +178,16 @@ export function simulateConnection(input: SimulationInput): SimulationResult {
     arrivingStop?.scheduledArrival ?? arrivingStop?.scheduledDeparture ?? null;
   const baseDepartureIso =
     departingStop?.scheduledDeparture ?? departingStop?.scheduledArrival ?? null;
-  const scheduledDepartureIso = exceptions.rescheduledDepartureIso ?? baseDepartureIso;
+  // Once the onward train has left, its actual time is measured from the original timetable, so
+  // a reschedule must not move the scheduled departure as well (it would count twice).
+  const scheduledDepartureIso = departingStop?.actualDeparture
+    ? baseDepartureIso
+    : (exceptions.rescheduledDepartureIso ?? baseDepartureIso);
 
   if (!arrivingUpdate) {
     return {
       kind: "insufficient_data",
-      reason: `Insufficient data: waiting for timetable and status of ${connection.arriving.trainNumber}.`,
+      reason: `${INSUFFICIENT_DATA_PREFIX} waiting for timetable and status of ${connection.arriving.trainNumber}.`,
       scheduledArrivalIso,
       scheduledDepartureIso,
     };
@@ -190,21 +195,31 @@ export function simulateConnection(input: SimulationInput): SimulationResult {
 
   const sampleCount = input.fogFactors?.length ?? input.samples ?? N_SAMPLES;
 
-  // A cancelled or diverted train with no timetable at the station: the connection is gone.
-  if (exceptions.overrideState === "LIKELY_MISSED" && (!arrivingStop || !scheduledArrivalIso)) {
+  // A cancelled, partly cancelled or diverted train no longer calls at the station: the
+  // connection is gone, whichever of the two trains it is.
+  const stopGone =
+    !arrivingStop || !scheduledArrivalIso || !departingStop || !scheduledDepartureIso;
+  if (exceptions.overrideState === "LIKELY_MISSED" && stopGone) {
     const fallbackT = fallbackTransferMinutes(
       connectionReference(trip, connection).platformCount,
       trip.personFactor,
     );
-    const nowIso = toIstIso(now);
-    const readyAt = new Date(now.getTime() + fallbackT * 60_000);
+    // Backups are ranked from when the passenger gets in, if the arriving train still comes.
+    const arrivesAtMs = scheduledArrivalIso
+      ? Math.max(
+          now.getTime(),
+          parseIso(scheduledArrivalIso).getTime() + (arrivingUpdate.delayMinutes ?? 0) * 60_000,
+        )
+      : now.getTime();
+    const arrivesIso = toIstIso(new Date(arrivesAtMs));
+    const readyAt = new Date(arrivesAtMs + fallbackT * 60_000);
     return {
       kind: "ok",
       missProbability: 1,
-      arrivalRange: { p10: nowIso, p50: nowIso, p90: nowIso },
+      arrivalRange: { p10: arrivesIso, p50: arrivesIso, p90: arrivesIso },
       transferMinutes: { p10: fallbackT, p50: fallbackT, p90: fallbackT },
       scheduledArrivalIso,
-      scheduledDepartureIso: scheduledDepartureIso ?? nowIso,
+      scheduledDepartureIso: scheduledDepartureIso ?? arrivesIso,
       readyAtSamples: Array.from({ length: sampleCount }, () => readyAt),
       slackMinutes: Array.from({ length: sampleCount }, () => -60),
       usedFallbackTransfer: true,
@@ -216,10 +231,10 @@ export function simulateConnection(input: SimulationInput): SimulationResult {
     };
   }
 
-  if (!arrivingStop || !scheduledArrivalIso || !departingStop || !scheduledDepartureIso) {
+  if (stopGone) {
     return {
       kind: "insufficient_data",
-      reason: `Insufficient data: missing scheduled stop times at ${station}.`,
+      reason: `${INSUFFICIENT_DATA_PREFIX} missing scheduled stop times at ${station}.`,
       scheduledArrivalIso,
       scheduledDepartureIso,
     };
@@ -315,13 +330,15 @@ export interface JourneySimulationInput {
 
 /**
  * Simulate every open connection of the journey on the same sampled nights: one fog draw per
- * sample, shared by all trains. Connections are drawn in travel order from one seeded generator,
- * so a replayed evaluation repeats exactly. Result i is null for a skipped connection.
+ * sample, shared by all trains. Each connection then draws from its own seeded generator, so its
+ * samples don't depend on whether an earlier change was already decided (and skipped): a replayed
+ * evaluation repeats exactly. Result i is null for a skipped connection.
  */
 export function simulateJourney(input: JourneySimulationInput): (SimulationResult | null)[] {
   const { trip, connections, updates, now } = input;
   const sampleCount = input.samples ?? N_SAMPLES;
-  const random = input.random ?? seededRandom(trip.tripId, toIstIso(now));
+  const nowIso = toIstIso(now);
+  const random = input.random ?? seededRandom(trip.tripId, nowIso);
   const fogFactors = sampleFogFactors(sampleCount, random, input.foggyNight ?? isFoggyNight(now));
   return connections.map((connection) => {
     if (input.skip?.has(connection.index)) return null;
@@ -331,7 +348,7 @@ export function simulateJourney(input: JourneySimulationInput): (SimulationResul
       arrivingUpdate: updates.get(connection.arriving.runId) ?? null,
       departingUpdate: updates.get(connection.departing.runId) ?? null,
       now,
-      random,
+      random: input.random ?? seededRandom(trip.tripId, `${nowIso}#${connection.index}`),
       fogFactors,
     });
   });

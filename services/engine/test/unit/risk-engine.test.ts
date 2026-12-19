@@ -284,7 +284,7 @@ describe("risk-engine handler", () => {
     expect(sentAlerts).toHaveLength(2);
   });
 
-  it("emits and pushes when recommendedTrain changes even if alertState stays AT_RISK", async () => {
+  it("emits and pushes the new backup train when the delay grows past the old one", async () => {
     let storedTrip = makeTrip({
       alertState: "AT_RISK",
       pushCount: 1,
@@ -343,8 +343,8 @@ describe("risk-engine handler", () => {
       },
     };
 
-    // Train 1 delay grows to 75 min -> ready ~23:25, so 54321 (23:20) drops out and 54329 (00:30) becomes top option,
-    // while state remains AT_RISK (missProbability ~0.7-0.84? wait: use 60 min or verify state stay AT_RISK or check event fields).
+    // Train 1 is now 55 min late, so 54321 (23:20) is too tight and 54329 (00:30) becomes the
+    // best backup; the connection also moves on to LIKELY_MISSED.
     const res = await processIngestEvent(
       wrapTrainRunEvent(
         makeLeg1Update({
@@ -358,6 +358,8 @@ describe("risk-engine handler", () => {
 
     expect(res.evaluated).toBe(1);
     expect(publishedEvents).toHaveLength(1);
+    expect(publishedEvents[0]?.previousState).toBe("AT_RISK");
+    expect(publishedEvents[0]?.state).toBe("LIKELY_MISSED");
     expect(publishedEvents[0]?.previousRecommendedTrain).toBe("54321");
     expect(publishedEvents[0]?.recommendedTrain).toBe("54329");
     expect(publishedEvents[0]?.push).toBe(true);

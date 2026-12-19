@@ -44,6 +44,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (response.status === 204) return undefined as T;
 
   const body: unknown = await response.json().catch(() => undefined);
+  if (response.ok && body === undefined) {
+    throw new ApiRequestError(
+      response.status,
+      "BAD_RESPONSE",
+      "Fog Mode sent an unexpected answer",
+    );
+  }
   if (!response.ok) {
     const error = (body as Partial<ApiErrorBody> | undefined)?.error;
     throw new ApiRequestError(

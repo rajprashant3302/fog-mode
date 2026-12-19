@@ -18,7 +18,9 @@ export const SECURITY_HEADERS = {
   "content-security-policy": [
     "default-src 'self'",
     "script-src 'self'",
-    "style-src 'self'",
+    // Toasts (sonner) and the dialog scroll lock add <style> elements at run time. Inline styles
+    // can't run code, so this is the usual trade; scripts stay 'self' only.
+    "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self'",
     `connect-src 'self' https://*.execute-api.${REGION}.amazonaws.com`,

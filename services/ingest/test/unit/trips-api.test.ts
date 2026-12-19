@@ -357,7 +357,31 @@ describe("publicTrip", () => {
     expect(publicTrip(trip).contact).toEqual({
       email: "r***@example.com",
       telegramChatId: "***789",
+      phone: null,
+      callConsent: false,
     });
+  });
+
+  it("says calls are on, without the number, so a calls-only trip doesn't read as no alerts", async () => {
+    const { publicTrip } = await import("../../src/handlers/trips-api");
+    const trip = {
+      contact: {
+        email: null,
+        telegramChatId: null,
+        phone: "+919876543210",
+        callConsent: true,
+        language: "hi",
+      },
+    } as Trip;
+    const { contact } = publicTrip(trip);
+    expect(contact).toEqual({
+      email: null,
+      telegramChatId: null,
+      phone: null,
+      callConsent: true,
+      language: "hi",
+    });
+    expect(JSON.stringify(contact)).not.toContain("210");
   });
 });
 
@@ -383,7 +407,13 @@ describe("POST /trips", () => {
     });
     expect(trip.expiresAt).toBe(Date.parse("2026-12-20T06:00:00+05:30") / 1000);
     // The response masks contact details; the saved trip keeps them for the engine.
-    expect(trip.contact).toEqual({ email: "r***@example.com", telegramChatId: null });
+    expect(trip.contact).toEqual({
+      email: "r***@example.com",
+      telegramChatId: null,
+      phone: null,
+      callConsent: false,
+      language: "en",
+    });
     const saved = ddb
       .commandCalls(PutCommand)
       .map((c) => c.args[0].input.Item ?? {})
@@ -562,14 +592,32 @@ describe("POST /trips", () => {
       .commandCalls(UpdateCommand)
       .map((c) => c.args[0].input)
       .find((input) => input.Key?.pk === "RUN#15002#2026-12-17");
-    expect(setValues(update)).toMatchObject({
-      focusTimes: ["2026-12-18T23:50:00+05:30", "2026-12-19T06:00:00+05:30"],
-      expiresAt: 1_900_000_000,
-      pollStatus: "ACTIVE",
-    });
-    // Writing focusTimes retires the old attribute.
-    expect(update?.UpdateExpression).toMatch(/REMOVE #r0$/);
-    expect(update?.ExpressionAttributeNames?.["#r0"]).toBe("focusAt");
+    expect(setValues(update)).toMatchObject({ expiresAt: 1_900_000_000, pollStatus: "ACTIVE" });
+    // Appended in place, so a trip created at the same moment keeps its own focus times; the old
+    // focusAt stays and is merged on every read. Its 06:00 still counts for this poll plan.
+    expect(update?.UpdateExpression).toContain(
+      "#focus = list_append(if_not_exists(#focus, :empty), :focus)",
+    );
+    expect(update?.ExpressionAttributeValues?.[":focus"]).toEqual(["2026-12-18T23:50:00+05:30"]);
+    expect(update?.UpdateExpression).toContain("ADD #version :one");
+    expect(setValues(update)).toMatchObject({ nextPollAt: expect.any(String) });
+  });
+
+  it("watches the run before it marks it ACTIVE, and creates a new run only if it is new", async () => {
+    const { route } = setup();
+    expect((await route(event("POST /trips", REQUEST))).statusCode).toBe(201);
+    const inputs = ddb
+      .calls()
+      .map(
+        (call) => call.args[0].input as { Item?: { sk?: string }; ConditionExpression?: string },
+      );
+    const watch = inputs.findIndex((input) => input.Item?.sk?.startsWith("WATCH#"));
+    const create = inputs.findIndex(
+      (input) =>
+        input.Item?.sk === "STATE" && input.ConditionExpression === "attribute_not_exists(pk)",
+    );
+    expect(watch).toBeGreaterThanOrEqual(0);
+    expect(create).toBeGreaterThan(watch);
   });
 
   it("points at the field when RailRadar doesn't know the train", async () => {
@@ -701,6 +749,9 @@ describe("POST /trips", () => {
       expect(bodyOf<CreatedTrip>(result).trip.contact).toEqual({
         email: null,
         telegramChatId: "***456",
+        phone: null,
+        callConsent: false,
+        language: "en",
       });
       expect(savedContact()).toEqual({
         email: null,
@@ -731,17 +782,27 @@ describe("POST /trips", () => {
       });
     });
 
-    it("accepts a phone without callConsent and defaults callConsent to false", async () => {
+    it("rejects a phone without call consent when nothing else can reach the passenger", async () => {
+      const { route, calls } = setup();
+      const result = await route(
+        event("POST /trips", { ...REQUEST, contact: { phone: "+919876543210" } }),
+      );
+      expect(result.statusCode).toBe(400);
+      expect(errorOf(result)).toMatchObject({ code: "VALIDATION_ERROR", field: "contact" });
+      expect(calls).toEqual([]);
+    });
+
+    it("keeps a phone without callConsent next to an email, with calls off", async () => {
       const { route } = setup();
       const result = await route(
         event("POST /trips", {
           ...REQUEST,
-          contact: { phone: "+919876543210" },
+          contact: { email: "rider@example.com", phone: "+919876543210" },
         }),
       );
       expect(result.statusCode).toBe(201);
       expect(savedContact()).toEqual({
-        email: null,
+        email: "rider@example.com",
         telegramChatId: null,
         language: "en",
         phone: "+919876543210",
@@ -938,9 +999,55 @@ describe("POST /trips/{tripId}/location", () => {
       .commandCalls(GetCommand)
       .map((c) => c.args[0].input)
       .filter((input) => input.TableName === "runs");
-    expect(runReads.map((input) => input.Key?.pk)).toEqual(["RUN#15002#2026-12-17"]);
+    // The next train is checked too, but it has no stop at the change, so it can't have left.
+    expect(runReads.map((input) => input.Key?.pk)).toEqual([
+      "RUN#16003#2026-12-19",
+      "RUN#15002#2026-12-17",
+    ]);
     expect(s3.commandCalls(GetObjectCommand)[0]?.args[0].input.Key).toBe("routes/15002.json");
     expect(ddb.commandCalls(UpdateCommand)[0]?.args[0].input.Key?.pk).toBe("RUN#15002#2026-12-17");
+  });
+
+  it("moves to the next train once it is due to have left the change station", async () => {
+    // RailRadar is down, so the change isn't MADE yet, but the onward train left AAA at 19:00.
+    ddb.on(GetCommand, { TableName: "trips" }).resolves({
+      Item: {
+        tripId: "trip-1",
+        legs: [
+          { runId: "11111#2026-12-18", trainNumber: "11111", fromStation: "XXX" },
+          { runId: "12001#2026-12-18", trainNumber: "12001", fromStation: "AAA" },
+        ],
+        verdict: { connections: [{ state: "AT_RISK" }] },
+        ownerKeyHash: KEY_HASH,
+      },
+    });
+    const { route } = setup();
+    const result = await route(event("POST /trips/{tripId}/location", fix, "trip-1", AS_OWNER));
+
+    expect(result.statusCode).toBe(202);
+    expect(ddb.commandCalls(UpdateCommand)[0]?.args[0].input.Key?.pk).toBe("RUN#12001#2026-12-18");
+  });
+
+  it("refuses a fix whose delay the train couldn't have reached", async () => {
+    // RailRadar saw the train 5 min late at 19:00; an hour later it can't be 2 hours late.
+    s3.on(GetObjectCommand).resolves({
+      Body: {
+        transformToString: async () =>
+          JSON.stringify([
+            { latitude: 28.0, longitude: 77.0, stationCode: "AAA", sequence: 1 },
+            { latitude: 28.0, longitude: 77.6, stationCode: "CHG", sequence: 2 },
+          ]),
+      } as never,
+    });
+    // Just past AAA at 19:59, when the timetable had the train there at 18:00.
+    const early = { ...fix, latitude: 28.0, longitude: 77.01 };
+    const { route } = setup();
+    const result = await route(event("POST /trips/{tripId}/location", early, "trip-1", AS_OWNER));
+
+    expect(result.statusCode).toBe(422);
+    expect(errorOf(result)).toMatchObject({ code: "FIX_IMPLAUSIBLE" });
+    expect(ddb.commandCalls(UpdateCommand)).toHaveLength(0);
+    expect(eventBridge.commandCalls(PutEventsCommand)).toHaveLength(0);
   });
 
   it("says when the current train's run isn't watched", async () => {

@@ -1,4 +1,5 @@
 /** AWS clients and repositories, created once per Lambda container on first use. */
+import { getParameter } from "@aws-lambda-powertools/parameters/ssm";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { S3Client } from "@aws-sdk/client-s3";
 import { EventPublisher } from "../events/publisher";
@@ -17,7 +18,8 @@ export interface Services {
   trips: TripsRepository;
   runs: TrainRunsRepository;
   users?: UsersRepository;
-  jwtSecret?: string;
+  /** Read from SSM and cached for five minutes, like the RailRadar key. */
+  jwtSecret?: () => Promise<string>;
   recordings: RecordingsStore;
   routes: RouteStore;
   stationLists: StationListStore;
@@ -28,6 +30,12 @@ export interface Services {
 
 let services: Services | undefined;
 
+async function readSecret(name: string): Promise<string> {
+  const value = await getParameter(name, { decrypt: true, maxAge: 300 });
+  if (!value) throw new Error(`SSM parameter ${name} is empty`);
+  return value;
+}
+
 export function getServices(): Services {
   if (services) return services;
   const settings = getSettings();
@@ -37,7 +45,9 @@ export function getServices(): Services {
     trips: new TripsRepository(settings.tripsTableName, db),
     runs: new TrainRunsRepository(settings.trainRunsTableName, db),
     ...(settings.usersTableName ? { users: new UsersRepository(settings.usersTableName, db) } : {}),
-    jwtSecret: settings.jwtSecret,
+    ...(settings.jwtSecretParameter
+      ? { jwtSecret: () => readSecret(settings.jwtSecretParameter as string) }
+      : {}),
     recordings: new RecordingsStore(settings.recordingsBucketName, s3),
     routes: new RouteStore(settings.recordingsBucketName, s3),
     stationLists: new StationListStore(settings.recordingsBucketName, s3),

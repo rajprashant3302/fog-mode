@@ -51,6 +51,17 @@ function sameTrip(a: Trip | null, b: Trip): boolean {
   );
 }
 
+/**
+ * A trip saved before journeys had several connections carries a verdict without them. The page
+ * reads `connections[focus]` everywhere, so such a verdict shows as "not evaluated yet" until the
+ * engine writes a new one.
+ */
+function withCurrentVerdict(trip: Trip): Trip {
+  return trip.verdict && !Array.isArray(trip.verdict.connections)
+    ? { ...trip, verdict: null }
+    : trip;
+}
+
 const isDecided = (trip: Trip | null) =>
   trip?.alertState === "MADE" || trip?.alertState === "MISSED";
 
@@ -64,6 +75,8 @@ export function useLiveTrip(tripId: string): LiveTrip {
 
   const tripRef = useRef<Trip | null>(null);
   const failures = useRef(0);
+  /** The trip was deleted or expired: stop asking for it. */
+  const gone = useRef(false);
   const inFlight = useRef<AbortController | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -74,7 +87,7 @@ export function useLiveTrip(tripId: string): LiveTrip {
     inFlight.current = controller;
     setRefreshing(true);
     try {
-      const next = await api.getTrip(tripId, controller.signal);
+      const next = withCurrentVerdict(await api.getTrip(tripId, controller.signal));
       if (controller.signal.aborted) return;
       failures.current = 0;
       setError(null);
@@ -93,6 +106,12 @@ export function useLiveTrip(tripId: string): LiveTrip {
       }
     } catch (caught) {
       if (controller.signal.aborted) return;
+      if (caught instanceof ApiRequestError && caught.status === 404) {
+        // Deleted from another device, or expired: show "can't find this trip", not an outage.
+        gone.current = true;
+        tripRef.current = null;
+        setTrip(null);
+      }
       failures.current += 1;
       setError(
         caught instanceof ApiRequestError
@@ -112,6 +131,7 @@ export function useLiveTrip(tripId: string): LiveTrip {
     // A new trip id starts from nothing.
     tripRef.current = null;
     failures.current = 0;
+    gone.current = false;
     setTrip(null);
     setHistory([]);
     setError(null);
@@ -130,14 +150,14 @@ export function useLiveTrip(tripId: string): LiveTrip {
     };
     const schedule = () => {
       clear();
-      if (cancelled || document.visibilityState === "hidden") return;
+      if (cancelled || gone.current || document.visibilityState === "hidden") return;
       timer.current = setTimeout(async () => {
         await load();
         schedule();
       }, delay());
     };
     const now = async () => {
-      if (cancelled || document.visibilityState === "hidden") return;
+      if (cancelled || gone.current || document.visibilityState === "hidden") return;
       clear();
       await load();
       schedule();

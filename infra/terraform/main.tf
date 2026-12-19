@@ -44,6 +44,7 @@ module "ingest" {
   log_retention_days          = var.log_retention_days
   schedules_enabled           = var.schedules_enabled
   poller_reserved_concurrency = var.poller_reserved_concurrency
+  data_protection             = var.data_protection
 
   cors_allow_origins       = concat([module.web.url], var.extra_cors_origins)
   api_throttle_rate_limit  = var.api_throttle_rate_limit
@@ -72,6 +73,7 @@ module "engine" {
   permissions_boundary_arn = local.permissions_boundary_arn
   log_level                = var.log_level
   log_retention_days       = var.log_retention_days
+  data_protection          = var.data_protection
 
   event_bus_name        = module.foundation.event_bus_name
   event_bus_arn         = module.foundation.event_bus_arn

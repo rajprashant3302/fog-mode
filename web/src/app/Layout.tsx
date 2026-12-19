@@ -74,12 +74,14 @@ function Shell() {
   return (
     <TooltipProvider>
       <SkyBackdrop />
-      <a
-        href="#main"
+      {/* A button, not a #main link: on a trip page the URL's hash holds the owner key. */}
+      <button
+        type="button"
+        onClick={() => document.getElementById("main")?.focus()}
         className="sr-only z-50 rounded-full bg-primary px-4 py-2 font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
       >
         Skip to content
-      </a>
+      </button>
       <div className="flex min-h-svh flex-col">
         <SiteHeader />
         <main id="main" tabIndex={-1} className="flex-1 outline-none">

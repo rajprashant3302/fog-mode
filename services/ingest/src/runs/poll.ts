@@ -53,13 +53,22 @@ export async function pollDueRuns(deps: PollDeps, now: Date): Promise<PollSummar
   const client = await deps.railRadar();
   const events: TrainRunUpdated[] = [];
   const retry: RetryOptions = { ...deps.retry, timeLeftMs: () => deps.remainingMs() - RESERVED_MS };
-  // Whatever happens below, the engine hears about every run polled and the breaker is saved.
+  // Whatever happens below, the engine hears about every run polled and the breaker is saved:
+  // both are attempted even if the other fails, and the first error is rethrown after.
+  let failure: { error: unknown } | undefined;
   try {
     await pollRuns();
-  } finally {
-    await deps.publisher.publish(DETAIL_TYPE.trainRunUpdated, events);
-    await deps.runs.putCircuit(breaker.toJSON());
+  } catch (error) {
+    failure = { error };
   }
+  const settled = await Promise.allSettled([
+    deps.runs.putCircuit(breaker.toJSON()),
+    deps.publisher.publish(DETAIL_TYPE.trainRunUpdated, events),
+  ]);
+  for (const result of settled) {
+    if (result.status === "rejected") failure ??= { error: result.reason };
+  }
+  if (failure) throw failure.error;
   return summary;
 
   async function pollRuns(): Promise<void> {
@@ -115,20 +124,20 @@ export async function pollDueRuns(deps: PollDeps, now: Date): Promise<PollSummar
         focusTimes: next.focusTimes,
         delayMinutes: next.delayMinutes,
         runStatus: next.runStatus,
-        rateLimited: outcome.kind === "failed" && outcome.error.code === "TOO_MANY_REQUESTS",
+        // Any back-off answer counts, with or without RailRadar's error body (HTTP_429).
+        rateLimited: outcome.kind === "failed" && rateLimit !== null,
         retryAfterSeconds: outcome.kind === "failed" ? outcome.retryAfterSeconds : null,
       });
-      if (plan.stop) summary.stopped += 1;
-
-      await deps.runs.updateState(
-        runId,
-        {
-          ...pollFields(next),
-          lastUpdate: event,
-          ...(plan.stop ? {} : { nextPollAt: plan.nextPollAt }),
-        },
-        plan.stop ? ["pollStatus", "nextPollAt"] : [],
-      );
+      await deps.runs.updateState(runId, {
+        ...pollFields(next),
+        lastUpdate: event,
+        ...(plan.stop ? {} : { nextPollAt: plan.nextPollAt }),
+      });
+      // A trip that started watching during the call bumps watchVersion: the stop then fails and
+      // the run, still due, is polled again next round with its new focus times.
+      if (plan.stop && (await deps.runs.stopPolling(runId, state.watchVersion))) {
+        summary.stopped += 1;
+      }
       events.push(event);
     }
   }

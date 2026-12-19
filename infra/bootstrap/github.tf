@@ -4,7 +4,8 @@ locals {
 }
 
 # GitHub Actions signs in with OIDC: no AWS access keys are stored in GitHub.
-#   - <project>-github-plan        read-only, any branch or pull request (terraform plan)
+#   - <project>-github-plan        read-only, any branch or pull request (terraform plan); never
+#                                  secrets, table items or traces
 #   - <project>-github-deploy-<env> one per GitHub environment; only jobs that name that environment
 
 locals {
@@ -76,6 +77,51 @@ resource "aws_iam_role_policy" "plan_state_lock" {
   name   = "terraform-state-lock"
   role   = aws_iam_role.plan.id
   policy = data.aws_iam_policy_document.plan_state_lock.json
+}
+
+# ReadOnlyAccess also reads secrets (SecureString decrypts under the AWS-managed key), passengers'
+# table items and traces. No plan needs them, and any pull request can run a plan.
+locals {
+  all_parameters = "arn:${local.partition}:ssm:${var.aws_region}:${local.account_id}:parameter/${var.project}/*"
+  all_tables     = "arn:${local.partition}:dynamodb:${var.aws_region}:${local.account_id}:table/${var.project}-*"
+  data_read_actions = [
+    "dynamodb:BatchGetItem",
+    "dynamodb:GetItem",
+    "dynamodb:GetRecords",
+    "dynamodb:PartiQLSelect",
+    "dynamodb:Query",
+    "dynamodb:Scan",
+  ]
+  trace_read_actions = ["xray:BatchGetTraces", "xray:GetTraceGraph", "xray:GetTraceSummaries"]
+}
+
+data "aws_iam_policy_document" "plan_deny_data_reads" {
+  statement {
+    sid       = "NoSecrets"
+    effect    = "Deny"
+    actions   = ["ssm:GetParameter*"]
+    resources = [local.all_parameters]
+  }
+
+  statement {
+    sid       = "NoPassengerData"
+    effect    = "Deny"
+    actions   = local.data_read_actions
+    resources = [local.all_tables]
+  }
+
+  statement {
+    sid       = "NoTraces"
+    effect    = "Deny"
+    actions   = local.trace_read_actions
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "plan_deny_data_reads" {
+  name   = "deny-data-reads"
+  role   = aws_iam_role.plan.id
+  policy = data.aws_iam_policy_document.plan_deny_data_reads.json
 }
 
 # ------------------------------------------------------------------ deploy roles (one per environment)
@@ -298,6 +344,7 @@ data "aws_iam_policy_document" "deploy" {
     actions = [
       "ssm:AddTagsToResource",
       "ssm:DeleteParameter",
+      "ssm:DeleteParameters", # destroy.yml deletes all of an environment's secrets in one call
       "ssm:GetParameter",
       "ssm:PutParameter",
     ]
@@ -329,4 +376,42 @@ resource "aws_iam_role_policy" "deploy" {
   name   = "deploy-${each.key}"
   role   = aws_iam_role.deploy[each.key].id
   policy = data.aws_iam_policy_document.deploy[each.key].json
+}
+
+# What ReadOnlyAccess would otherwise let a deploy read. Its own environment's secrets stay
+# readable: the secret sync compares values before writing. Another environment's never are.
+data "aws_iam_policy_document" "deploy_deny_data_reads" {
+  for_each = var.environments
+
+  dynamic "statement" {
+    for_each = length(setsubtract(var.environments, [each.key])) > 0 ? [1] : []
+    content {
+      sid       = "NoOtherEnvironmentsSecrets"
+      effect    = "Deny"
+      actions   = ["ssm:GetParameter*"]
+      resources = [for env in setsubtract(var.environments, [each.key]) : local.arn_prefix[env].parameter]
+    }
+  }
+
+  statement {
+    sid       = "NoPassengerData"
+    effect    = "Deny"
+    actions   = local.data_read_actions
+    resources = [local.all_tables]
+  }
+
+  statement {
+    sid       = "NoTraces"
+    effect    = "Deny"
+    actions   = local.trace_read_actions
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "deploy_deny_data_reads" {
+  for_each = var.environments
+
+  name   = "deny-data-reads"
+  role   = aws_iam_role.deploy[each.key].id
+  policy = data.aws_iam_policy_document.deploy_deny_data_reads[each.key].json
 }

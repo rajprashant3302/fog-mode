@@ -35,6 +35,7 @@ import {
   newRunState,
   type PhoneFix,
   pollFields,
+  type RunState,
   toTrainRunUpdated,
 } from "../runs/state";
 import type { RecordingsStore } from "../storage/recordings";
@@ -145,7 +146,16 @@ export class TripsService {
     );
     const ownerKey = newOwnerKey();
     await this.deps.trips.create(trip, hashOwnerKey(ownerKey));
-    await this.deps.publisher.publish(DETAIL_TYPE.trainRunUpdated, events);
+    // The trip is saved and watched, so the next poll of its runs gives it a verdict anyway.
+    // Failing here would lose the owner key, and a retry would make a second trip that alerts.
+    try {
+      await this.deps.publisher.publish(DETAIL_TYPE.trainRunUpdated, events);
+    } catch (error) {
+      logger.error("First verdict delayed: could not publish the new trip's runs", {
+        tripId: trip.tripId,
+        error,
+      });
+    }
     logger.info("Trip created", { tripId: trip.tripId, runIds: legs.map((leg) => leg.runId) });
     return { trip, ownerKey };
   }
@@ -169,9 +179,12 @@ export class TripsService {
     await this.deps.trips.delete(tripId);
     for (const { runId } of trip.legs) {
       await this.deps.runs.removeWatch(runId, tripId);
+      // Read before the watchers: a trip that starts watching after this read bumps the version,
+      // and one that started before it is in the watchers. Either way the stop is skipped.
+      const seen = (await this.deps.runs.getState(runId))?.watchVersion;
       if ((await this.deps.runs.watcherTripIds(runId)).length > 0) continue;
       // Nobody watches the run any more: stop polling it.
-      await this.deps.runs.updateState(runId, {}, ["pollStatus", "nextPollAt"]).catch((error) => {
+      await this.deps.runs.stopPolling(runId, seen).catch((error) => {
         if (!(error instanceof ConditionalCheckFailedException)) throw error;
       });
     }
@@ -205,25 +218,24 @@ export class TripsService {
       );
     }
 
-    const leg = currentLeg(trip);
-    const state = await this.deps.runs.getState(leg.runId);
-    if (!state)
-      throw new ApiError(409, "RUN_NOT_WATCHED", "This trip's current train isn't being watched");
-
-    const route = await this.loadRoute(leg.trainNumber);
-    const snapped = snapToRoute(fix.latitude, fix.longitude, route);
-    if (snapped.offsetKm > MAX_OFFSET_KM) {
-      throw new ApiError(422, "NOT_ON_ROUTE", "You don't seem to be on your current train's route");
-    }
-
+    const { leg, state, route, snapped } = await this.locate(trip, fix, fixedAt);
     const point = snapped.lastStationIndex === null ? undefined : route[snapped.lastStationIndex];
     const sequence =
       point?.sequence ?? state.stops.find((stop) => stop.code === point?.stationCode)?.sequence;
+    const delayMinutes =
+      estimateDelayMinutes(route, snapped, state.stops, fixedAt) ?? state.delayMinutes;
+    // The run is shared by everyone on the train, so a fix may only say what is physically possible.
+    if (!isReachableDelay(state, delayMinutes, fixedAt)) {
+      throw new ApiError(
+        422,
+        "FIX_IMPLAUSIBLE",
+        "That position doesn't match where your train can be right now",
+      );
+    }
     const phoneFix: PhoneFix = {
       observedAt: toIstIso(fixedAt),
       lastStation: point?.stationCode && sequence ? { code: point.stationCode, sequence } : null,
-      delayMinutes:
-        estimateDelayMinutes(route, snapped, state.stops, fixedAt) ?? state.delayMinutes,
+      delayMinutes,
       distanceAlongKm: snapped.distanceAlongKm,
     };
     const event = toTrainRunUpdated({ ...state, phoneFix }, now);
@@ -234,6 +246,36 @@ export class TripsService {
       lastStation: event.lastStation,
       delayMinutes: event.delayMinutes,
     };
+  }
+
+  /**
+   * The train a fix is from: the current one, or the next once that train is due to have left the
+   * change station. The engine marks a change MADE only after RailRadar reports the departure, so
+   * during an outage the passenger may already be on the next train.
+   */
+  private async locate(trip: Trip, fix: LocationFix, fixedAt: Date) {
+    const index = currentLegIndex(trip);
+    const current = trip.legs[index] ?? trip.legs[0];
+    const next = trip.legs[index + 1];
+    if (next) {
+      const state = await this.deps.runs.getState(next.runId);
+      if (state && hasLikelyLeft(state, next.fromStation, fixedAt)) {
+        const route = await this.loadRoute(next.trainNumber);
+        const snapped = snapToRoute(fix.latitude, fix.longitude, route);
+        if (snapped.offsetKm <= MAX_OFFSET_KM) return { leg: next, state, route, snapped };
+      }
+    }
+
+    const state = current ? await this.deps.runs.getState(current.runId) : undefined;
+    if (!current || !state) {
+      throw new ApiError(409, "RUN_NOT_WATCHED", "This trip's current train isn't being watched");
+    }
+    const route = await this.loadRoute(current.trainNumber);
+    const snapped = snapToRoute(fix.latitude, fix.longitude, route);
+    if (snapped.offsetKm > MAX_OFFSET_KM) {
+      throw new ApiError(422, "NOT_ON_ROUTE", "You don't seem to be on your current train's route");
+    }
+    return { leg: current, state, route, snapped };
   }
 
   /** Seed or refresh the run's state from the response we just fetched, and add a watch. */
@@ -267,18 +309,23 @@ export class TripsService {
     });
     const polling = plan.stop ? {} : { pollStatus: "ACTIVE" as const, nextPollAt: plan.nextPollAt };
 
-    if (existing) {
-      await this.deps.runs.updateState(leg.runId, {
-        ...pollFields(state),
-        focusTimes: state.focusTimes,
-        expiresAt: state.expiresAt,
-        lastUpdate: event,
-        ...polling,
-      });
-    } else {
-      await this.deps.runs.putState({ ...state, lastUpdate: event, ...polling });
-    }
+    // The watch goes in before the run is marked ACTIVE, so a trip deleted meanwhile sees it.
     await this.deps.runs.addWatch(leg.runId, tripId, expiresAt);
+    const created =
+      !existing && (await this.deps.runs.createState({ ...state, lastUpdate: event, ...polling }));
+    if (!created) {
+      // Atomic: a trip created at the same moment on the same run keeps its focus times too.
+      await this.deps.runs.watch(
+        leg.runId,
+        {
+          ...pollFields(state),
+          expiresAt: state.expiresAt,
+          lastUpdate: event,
+          ...polling,
+        },
+        focusTimes,
+      );
+    }
     return event;
   }
 
@@ -318,8 +365,44 @@ function legOf(leg: ResolvedLeg): Trip["legs"][number] {
  * last train once every change is made. Before the engine's first verdict, the first train.
  */
 export function currentLeg(trip: Pick<Trip, "legs" | "verdict">): Trip["legs"][number] {
+  return trip.legs[currentLegIndex(trip)] ?? trip.legs[0];
+}
+
+function currentLegIndex(trip: Pick<Trip, "legs" | "verdict">): number {
   const connections = trip.verdict?.connections ?? [];
   let index = 0;
   while (index < trip.legs.length - 1 && connections[index]?.state === "MADE") index += 1;
-  return trip.legs[index] ?? trip.legs[0];
+  return index;
+}
+
+/** Whether the train left `stationCode` by `at`, going by its timetable and latest delay. */
+function hasLikelyLeft(state: RunState, stationCode: string, at: Date): boolean {
+  const stop = state.stops.find((candidate) => candidate.code === stationCode);
+  const departure = stop?.actualDeparture ?? stop?.scheduledDeparture;
+  if (!departure) return false;
+  const delayMs = stop?.actualDeparture ? 0 : (state.delayMinutes ?? 0) * 60_000;
+  return Date.parse(departure) + delayMs <= at.getTime();
+}
+
+/** Slack for GPS error and timetable rounding. */
+const DELAY_SLACK_MINUTES = 10;
+/** Recovery time in Indian timetables rarely lets a train win back more than this share. */
+const MAX_RECOVERY_RATE = 0.5;
+
+/**
+ * Since RailRadar last saw the train, its delay can have grown by at most the time that passed
+ * (it stood still) and shrunk by only part of it. With no RailRadar data there is nothing to check.
+ */
+export function isReachableDelay(
+  state: Pick<RunState, "observedAt" | "delayMinutes">,
+  delayMinutes: number | null,
+  at: Date,
+): boolean {
+  if (delayMinutes === null || state.observedAt === null || state.delayMinutes === null) {
+    return true;
+  }
+  const elapsed = Math.max(0, (at.getTime() - Date.parse(state.observedAt)) / 60_000);
+  const highest = state.delayMinutes + elapsed + DELAY_SLACK_MINUTES;
+  const lowest = state.delayMinutes - MAX_RECOVERY_RATE * elapsed - DELAY_SLACK_MINUTES;
+  return delayMinutes >= lowest && delayMinutes <= highest;
 }

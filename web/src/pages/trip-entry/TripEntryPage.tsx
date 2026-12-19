@@ -194,9 +194,10 @@ export function check(request: CreateTripRequest): Errors {
   });
 
   const { email, telegramChatId, phone, callConsent } = request.contact;
-  if (!email && !telegramChatId && !phone) {
-    errors["contact.email"] =
-      "Enter an email, a mobile number, or a Telegram chat ID so we can warn you";
+  if (!email && !telegramChatId && !(phone && callConsent)) {
+    errors["contact.email"] = phone
+      ? "Allow calls to your mobile, or add an email or Telegram chat ID, so we can warn you"
+      : "Enter an email, a mobile number, or a Telegram chat ID so we can warn you";
   }
   if (email && !EMAIL_SHAPE.test(email)) {
     errors["contact.email"] = "Check the email address";
@@ -257,7 +258,7 @@ function Field({
 export function TripEntryPage({ mode = "auto" }: { mode?: "auto" | "guest" }) {
   const navigate = useNavigate();
   const { part } = useDaypart();
-  const { user, token } = useAuth();
+  const { user, token, logout } = useAuth();
   const isGuestMode = mode === "guest" || !user;
   const [legs, setLegs] = useState<LegInput[]>(() => {
     const today = todayInIndia();
@@ -379,6 +380,10 @@ export function TripEntryPage({ mode = "auto" }: { mode?: "auto" | "guest" }) {
     } catch (caught) {
       if (!(caught instanceof ApiRequestError)) {
         setFormError("Something went wrong. Try again.");
+      } else if (caught.status === 401 && !isGuestMode) {
+        // The session ran out while the form was open: sign out so the next try works.
+        logout();
+        setFormError("Your session has expired. Sign in again, or continue as a guest.");
       } else if (caught.field) {
         showErrors({ [formField(caught.field)]: caught.message });
       } else {
@@ -598,14 +603,13 @@ export function TripEntryPage({ mode = "auto" }: { mode?: "auto" | "guest" }) {
                 <p className="text-sm text-muted-foreground">
                   We'll alert {user.name} at{" "}
                   <span className="font-medium text-foreground">{user.email}</span>
-                  {user.phone ? (
+                  {user.phone && callConsent ? (
                     <>
                       {" "}
-                      and <span className="font-mono text-foreground">{user.phone}</span>
+                      and call <span className="font-mono text-foreground">{user.phone}</span>
                     </>
                   ) : null}{" "}
                   in {user.language === "hi" ? "Hindi" : "English"}.
-                  {user.telegramUsername ? ` Telegram: ${user.telegramUsername}.` : ""}
                 </p>
               </div>
 

@@ -9,6 +9,11 @@ export class TelegramError extends Error {
     readonly status?: number,
     /** On 429, how long Telegram asks us to wait (parameters.retry_after). */
     readonly retryAfterSeconds?: number,
+    /**
+     * The request went out but no answer came back in time: Telegram may have delivered it, so
+     * sending again could show the passenger the same alert twice.
+     */
+    readonly maybeDelivered = false,
   ) {
     super(message);
   }
@@ -30,9 +35,9 @@ export async function sendTelegramMessage(
       signal: AbortSignal.timeout(8000),
     });
   } catch (error) {
-    throw new TelegramError(
-      `Telegram unreachable: ${error instanceof Error ? error.name : "error"}`,
-    );
+    const name = error instanceof Error ? error.name : "error";
+    const timedOut = name === "TimeoutError" || name === "AbortError";
+    throw new TelegramError(`Telegram unreachable: ${name}`, undefined, undefined, timedOut);
   }
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => undefined);

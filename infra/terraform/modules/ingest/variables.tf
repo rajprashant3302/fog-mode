@@ -96,9 +96,8 @@ variable "ops_alerts_topic_arn" {
   type = string
 }
 
-variable "jwt_secret" {
-  description = "HS256 signing secret for user session JWTs."
-  type        = string
-  sensitive   = true
-  default     = "fogmode-dev-jwt-secret-change-me"
+variable "data_protection" {
+  description = "Deletion protection and point-in-time recovery on this module's table."
+  type        = bool
+  default     = false
 }

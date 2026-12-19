@@ -224,10 +224,11 @@ function parseContact(raw: unknown, authenticated: boolean): CreateTripRequest["
   const language = parseLanguage(contact.language, "contact.language");
   const callConsent = parseCallConsent(contact.callConsent, "contact.callConsent");
 
-  if (!authenticated && !email && !telegramChatId && !phone) {
+  // A phone reaches the passenger only through a call, so without consent it doesn't count.
+  if (!authenticated && !email && !telegramChatId && !(phone && callConsent)) {
     throw invalid(
       "contact",
-      "Enter at least one contact method: email, Telegram chat ID, or phone",
+      "Enter at least one way to reach you: email, Telegram chat ID, or a phone with calls allowed",
     );
   }
 
@@ -292,6 +293,10 @@ export function parseLoginRequest(body: unknown): LoginRequest {
   }
   if (typeof request.password !== "string" || request.password.length === 0) {
     throw invalid("password", "Enter your password");
+  }
+  // Signup caps passwords at 128, so a longer one can't match; it would only cost scrypt time.
+  if (request.password.length > 128) {
+    throw invalid("password", "Incorrect email or password");
   }
   return { email, password: request.password };
 }

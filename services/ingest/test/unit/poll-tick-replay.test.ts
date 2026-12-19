@@ -1,4 +1,4 @@
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 import {
   GetObjectCommand,
@@ -144,12 +144,33 @@ describe("pollDueRuns", () => {
     expect(sentDetails<TrainRunUpdated>("TrainRunUpdated")[0]?.error?.code).toBe("CIRCUIT_OPEN");
   });
 
+  /** The poll's own update, then (when it stops) the conditional REMOVE of pollStatus. */
+  const stopUpdate = () =>
+    ddb
+      .commandCalls(UpdateCommand)
+      .map((call) => call.args[0].input)
+      .find((input) => input.UpdateExpression?.includes("REMOVE"));
+
   it("stops polling a run once its connection is long decided", async () => {
     const { deps } = pollDeps({ "/trains/12001/live?date=2026-12-18": () => ok(live) });
-    await pollDueRuns(deps, new Date("2026-12-19T00:00:00Z"));
-    const update = ddb.commandCalls(UpdateCommand)[0]?.args[0].input;
-    expect(update?.UpdateExpression).toContain("REMOVE");
+    const summary = await pollDueRuns(deps, new Date("2026-12-19T00:00:00Z"));
+    const update = stopUpdate();
     expect(Object.values(update?.ExpressionAttributeNames ?? {})).toContain("pollStatus");
+    // Only if no trip started watching since the run was read.
+    expect(update?.ConditionExpression).toContain("#version");
+    expect(summary.stopped).toBe(1);
+  });
+
+  it("keeps polling when a trip started watching during the call", async () => {
+    ddb.on(UpdateCommand).callsFake(async (input: { UpdateExpression?: string }) => {
+      if (input.UpdateExpression?.includes("REMOVE")) {
+        throw new ConditionalCheckFailedException({ message: "changed", $metadata: {} });
+      }
+      return {};
+    });
+    const { deps } = pollDeps({ "/trains/12001/live?date=2026-12-18": () => ok(live) });
+    const summary = await pollDueRuns(deps, new Date("2026-12-19T00:00:00Z"));
+    expect(summary.stopped).toBe(0);
   });
 
   const nextPollOf = () => {
@@ -157,7 +178,7 @@ describe("pollDueRuns", () => {
     const names = update?.ExpressionAttributeNames ?? {};
     const key = Object.keys(names).find((name) => names[name] === "nextPollAt");
     return {
-      stopped: Object.values(names).includes("pollStatus"),
+      stopped: stopUpdate() !== undefined,
       nextPollAt: key ? update?.ExpressionAttributeValues?.[key.replace("#", ":")] : undefined,
     };
   };
@@ -256,7 +277,7 @@ describe("replay", () => {
       },
     });
     const result = await replay(
-      { runs, recordings, publisher, remainingMs: () => 60_000, sleep: async () => {} },
+      { runs, trips, recordings, publisher, remainingMs: () => 60_000, sleep: async () => {} },
       request,
     );
 
@@ -266,13 +287,40 @@ describe("replay", () => {
       ["2026-12-18T20:00:00+05:30", "live", null],
       ["2026-12-18T20:03:00+05:30", "stale", "SERVICE_UNAVAILABLE"],
     ]);
-    expect(sentDetails<TripTick>("TripTick").at(-1)?.now).toBe("2026-12-18T20:04:00+05:30");
+    // Each tick is dated at the start of its minute, never after that minute's reports.
+    expect(sentDetails<TripTick>("TripTick").map((t) => t.now)).toEqual([
+      "2026-12-18T20:00:00+05:30",
+      "2026-12-18T20:01:00+05:30",
+      "2026-12-18T20:02:00+05:30",
+      "2026-12-18T20:03:00+05:30",
+    ]);
+    // Played from the start, the trip's old verdict is cleared so the night can replace it.
+    const restart = ddb
+      .commandCalls(UpdateCommand)
+      .find((call) => call.args[0].input.Key?.tripId === "trip-1")?.args[0].input;
+    expect(restart?.UpdateExpression).toBe(
+      "SET verdict = :none, alertState = :none, pushCount = :zero",
+    );
+  });
+
+  it("keeps the trips' verdicts when resuming from part-way", async () => {
+    await replay(
+      { runs, trips, recordings, publisher, remainingMs: () => 60_000, sleep: async () => {} },
+      parseReplayRequest({
+        runs: [{ trainNumber: "12001", startDate: "2026-12-18" }],
+        from: "2026-12-18T20:02:00+05:30",
+      }),
+    );
+    const restarts = ddb
+      .commandCalls(UpdateCommand)
+      .filter((call) => call.args[0].input.Key?.tripId !== undefined);
+    expect(restarts).toEqual([]);
   });
 
   it("refuses runs the poller is polling live", async () => {
     ddb.on(GetCommand).resolves({ Item: { ...state, pk: `RUN#${RUN_ID}`, sk: "STATE" } });
     const result = await replay(
-      { runs, recordings, publisher, remainingMs: () => 60_000, sleep: async () => {} },
+      { runs, trips, recordings, publisher, remainingMs: () => 60_000, sleep: async () => {} },
       parseReplayRequest({ runs: [{ trainNumber: "12001", startDate: "2026-12-18" }] }),
     );
     expect(result).toMatchObject({ emitted: 0, skippedRuns: [RUN_ID] });

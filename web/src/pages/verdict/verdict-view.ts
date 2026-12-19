@@ -6,6 +6,7 @@ import {
   type AlertState,
   type ConnectionVerdict,
   connectionsOf,
+  INSUFFICIENT_DATA_PREFIX,
   type Leg,
   type Trip,
   type Verdict,
@@ -70,7 +71,7 @@ export const percent = (probability: number) =>
   Math.max(0, Math.min(100, Math.round(probability * 100)));
 
 export function isInsufficient(connection: ConnectionVerdict): boolean {
-  return connection.reason.toLowerCase().startsWith("insufficient data");
+  return connection.reason.startsWith(INSUFFICIENT_DATA_PREFIX);
 }
 
 /** Minutes late at the change, on the median estimate. Null without a timetable. */
@@ -137,6 +138,15 @@ export function addMinutesIso(iso: string, minutes: number): string {
 }
 
 /** The body for scripts/replay: every run of the trip, optionally with a RailRadar outage. */
+/**
+ * Where the demo outage starts: an hour before the first change, inside the recorded night. The
+ * latest verdict is usually after the last recording, so an outage from there would hit nothing.
+ */
+export function outageStartIso(trip: Trip, verdict: Verdict | null): string {
+  const firstArrival = verdict?.connections[0]?.scheduledArrival;
+  return firstArrival ? addMinutesIso(firstArrival, -60) : trip.createdAt;
+}
+
 export function buildReplayPayload(trip: Trip, outageEnabled: boolean, baseIso: string): string {
   const payload: Record<string, unknown> = {
     runs: trip.legs.map((leg) => ({ trainNumber: leg.trainNumber, startDate: leg.startDate })),

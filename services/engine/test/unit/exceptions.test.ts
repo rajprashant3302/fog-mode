@@ -240,6 +240,37 @@ describe("exception rules", () => {
     }
   });
 
+  it("reads a reschedule at the origin as a shift, not as the departure at the change", () => {
+    // Train 2 starts at ORG2 at 20:00 and reaches CHG at 22:40; the origin moves to 21:00.
+    const leg2 = makeLeg2({
+      delayMinutes: 0,
+      stops: [
+        {
+          code: "ORG2",
+          sequence: 1,
+          scheduledArrival: null,
+          scheduledDeparture: "2026-12-18T20:00:00+05:30",
+          actualArrival: null,
+          actualDeparture: null,
+          platform: null,
+        },
+        ...makeLeg2().stops,
+      ],
+      exceptions: [
+        {
+          type: "rescheduled",
+          stationCode: "ORG2",
+          details: "Rescheduled to 2026-12-18T21:00:00+05:30",
+        },
+      ],
+    });
+    const result = evaluateExceptions(
+      firstExceptionInput({ trip: makeTrip(), leg1Update: makeLeg1(), leg2Update: leg2 }),
+    );
+    expect(result.rescheduledDepartureIso).toBeNull();
+    expect(result.rescheduledDelayMinutes).toBe(60);
+  });
+
   it("partially_cancelled affecting changeStation is treated as cancelled", () => {
     const trip = makeTrip();
     const now = parseIso("2026-12-18T21:00:00+05:30");

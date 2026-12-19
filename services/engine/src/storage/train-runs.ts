@@ -24,11 +24,15 @@ export class TrainRunsReader {
     private readonly db: DynamoDBDocumentClient,
   ) {}
 
-  /** Trips affected by an update to this run. */
+  /**
+   * Trips affected by an update to this run. Strongly consistent: a trip's watch is written just
+   * before its first event is published, and an eventually consistent read could miss it.
+   */
   async watcherTripIds(runId: string): Promise<string[]> {
     const response = await this.db.send(
       new QueryCommand({
         TableName: this.tableName,
+        ConsistentRead: true,
         KeyConditionExpression: "pk = :pk AND begins_with(sk, :watch)",
         ExpressionAttributeValues: { ":pk": `RUN#${runId}`, ":watch": "WATCH#" },
         ProjectionExpression: "tripId",
@@ -40,7 +44,11 @@ export class TrainRunsReader {
   /** The run's latest state, for evaluating a trip on a TripTick. Null lastUpdate means no data yet. */
   async getState(runId: string): Promise<TrainRunStateRecord | undefined> {
     const response = await this.db.send(
-      new GetCommand({ TableName: this.tableName, Key: { pk: `RUN#${runId}`, sk: "STATE" } }),
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { pk: `RUN#${runId}`, sk: "STATE" },
+        ConsistentRead: true,
+      }),
     );
     return response.Item as TrainRunStateRecord | undefined;
   }

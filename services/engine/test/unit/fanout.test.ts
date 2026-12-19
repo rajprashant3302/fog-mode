@@ -1,7 +1,7 @@
 import type { ConnectionRiskChanged, Trip } from "@fogmode/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { logger } from "../../src/lib/observability";
-import { fanOutAlerts, MAX_CALLS_PER_ALERT, MAX_CALLS_PER_TRIP } from "../../src/notify/fanout";
+import { fanOutAlerts, MAX_CALLS_PER_TRIP, shouldPlaceVoiceCall } from "../../src/notify/fanout";
 import type { UserAlerts } from "../../src/notify/sns";
 import { type CallProvider, MockCallProvider, type PlaceCallResult } from "../../src/notify/voice";
 import type { VoiceCallRecord } from "../../src/storage/voice-calls";
@@ -257,7 +257,8 @@ describe("fanOutAlerts", () => {
       reason: "not_in_allow_list",
     });
 
-    const allowedProd = await fanOutAlerts({
+    // An empty list calls nobody, in prod too: a typed number proves nothing.
+    const emptyProd = await fanOutAlerts({
       trip: makeTrip({ phone: "+919876543210", callConsent: true }),
       change: makeChange(),
       alerts,
@@ -265,13 +266,41 @@ describe("fanOutAlerts", () => {
       stage: "prod",
       allowedNumbers: [],
     });
+    expect(emptyProd.call).toMatchObject({ status: "skipped", reason: "not_in_allow_list" });
+
+    const allowedProd = await fanOutAlerts({
+      trip: makeTrip({ phone: "+919876543210", callConsent: true }),
+      change: makeChange(),
+      alerts,
+      callProvider,
+      stage: "prod",
+      allowedNumbers: ["*"],
+    });
 
     expect(allowedProd.call.status).toBe("initiated");
     expect(callProvider.calls).toHaveLength(1);
   });
 
-  it("enforces at most 1 call per alert and never retries a call that already rang", async () => {
-    expect(MAX_CALLS_PER_ALERT).toBe(1);
+  it.each([
+    ["escalation into AT_RISK", "WATCH", "AT_RISK", "A", "A", true],
+    ["escalation into LIKELY_MISSED", "AT_RISK", "LIKELY_MISSED", "A", "A", true],
+    ["first verdict already at risk", null, "AT_RISK", null, "A", true],
+    ["plan B changed while at risk", "AT_RISK", "AT_RISK", "A", "B", true],
+    ["improvement to AT_RISK", "LIKELY_MISSED", "AT_RISK", "A", "A", false],
+    ["good news to WATCH with a new plan B", "AT_RISK", "WATCH", "A", "B", false],
+    ["WATCH inside the decision window", "ON_TRACK", "WATCH", null, "A", false],
+  ] as const)("%s: call is %s", (_name, previousState, state, previousTrain, train, expected) => {
+    const change = {
+      ...makeChange(),
+      previousState,
+      state,
+      previousRecommendedTrain: previousTrain,
+      recommendedTrain: train,
+    };
+    expect(shouldPlaceVoiceCall(change)).toBe(expected);
+  });
+
+  it("never retries a call that already rang", async () => {
     const callProvider = new MockCallProvider();
     const alerts: Pick<UserAlerts, "publish"> = { publish: vi.fn(async () => "ok") };
 

@@ -8,6 +8,7 @@ import type { CallLanguage } from "../alerts/messages";
 import { toIstIso } from "../lib/clock";
 import { logger, metrics } from "../lib/observability";
 import type { VoiceCallsStore } from "../storage/voice-calls";
+import { redactPhoneNumbers } from "./redact";
 import type { CallProvider, PlaceCallInput, PlaceCallResult } from "./voice";
 
 export const TWILIO_API_BASE = "https://api.twilio.com/2010-04-01";
@@ -257,7 +258,7 @@ async function readTwilioError(response: Response): Promise<string | undefined> 
   try {
     const parsed = (await response.json()) as { message?: unknown };
     return typeof parsed.message === "string" && parsed.message.trim() !== ""
-      ? parsed.message.trim()
+      ? redactPhoneNumbers(parsed.message.trim())
       : undefined;
   } catch {
     return undefined;

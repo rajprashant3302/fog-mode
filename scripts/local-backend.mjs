@@ -3,6 +3,7 @@
 // when USE_LOCALSTACK=true. Serves Trips API + /stations on http://localhost:3001 and invokes
 // the real RiskEngine + fanOutAlerts (including Twilio/AWS voice call) on every event.
 
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -143,15 +144,31 @@ function makeInMemoryInfra() {
       const state = runsMap.get(runId);
       return state ? structuredClone(state) : undefined;
     },
-    async putState(state) {
-      runsMap.set(state.runId, structuredClone(state));
+    async createState(state) {
+      if (runsMap.has(state.runId)) return false;
+      runsMap.set(state.runId, { ...structuredClone(state), watchVersion: 1 });
+      return true;
     },
-    async updateState(runId, changes, remove = []) {
+    async updateState(runId, changes) {
+      const current = runsMap.get(runId);
+      if (current) runsMap.set(runId, { ...current, ...structuredClone(changes) });
+    },
+    async watch(runId, changes, focusTimes) {
       const current = runsMap.get(runId);
       if (!current) return;
-      const next = { ...current, ...changes };
-      for (const field of remove) delete next[field];
-      runsMap.set(runId, next);
+      runsMap.set(runId, {
+        ...current,
+        ...structuredClone(changes),
+        focusTimes: [...(current.focusTimes ?? []), ...focusTimes],
+        watchVersion: (current.watchVersion ?? 0) + 1,
+      });
+    },
+    async stopPolling(runId, seenVersion) {
+      const current = runsMap.get(runId);
+      if (!current || current.watchVersion !== seenVersion) return false;
+      delete current.pollStatus;
+      delete current.nextPollAt;
+      return true;
     },
     async addWatch(runId, tripId) {
       const watchers = watchesMap.get(runId) ?? new Set();
@@ -517,7 +534,8 @@ const stationDirectory = new mod.StationDirectory({
 
 const authService = new mod.AuthService({
   users: infra.usersRepo,
-  jwtSecret: process.env.JWT_SECRET ?? "fogmode-local-dev-secret",
+  // A fresh key per run unless JWT_SECRET is set, so no shared default can sign sessions.
+  jwtSecret: process.env.JWT_SECRET ?? randomBytes(32).toString("base64url"),
 });
 
 const routeHandler = mod.createRouter(
@@ -544,21 +562,51 @@ function matchRouteKey(method, pathname) {
   if (method === "POST" && locMatch) {
     return {
       routeKey: "POST /trips/{tripId}/location",
-      params: { tripId: decodeURIComponent(locMatch[1]) },
+      params: { tripId: decodePart(locMatch[1]) },
     };
   }
   const tripMatch = pathname.match(/^\/trips\/([^/]+)$/);
   if (tripMatch && (method === "GET" || method === "DELETE")) {
     return {
       routeKey: `${method} /trips/{tripId}`,
-      params: { tripId: decodeURIComponent(tripMatch[1]) },
+      params: { tripId: decodePart(tripMatch[1]) },
     };
   }
   return { routeKey: `${method} ${pathname}`, params: {} };
 }
 
+/** A malformed escape (/trips/%E0) is a bad id, not a crash. */
+function decodePart(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+/** Only pages served from this machine may call it: it holds accounts and owner keys. */
+function allowedOrigin(origin) {
+  return typeof origin === "string" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+    ? origin
+    : null;
+}
+
 const server = http.createServer(async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    await handle(req, res);
+  } catch (error) {
+    console.error("Local backend request failed", error);
+    if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { code: "INTERNAL", message: "Local backend error" } }));
+  }
+});
+
+async function handle(req, res) {
+  const origin = allowedOrigin(req.headers.origin);
+  if (origin) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "content-type, authorization");
   if (req.method === "OPTIONS") {
@@ -597,12 +645,12 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(result.statusCode ?? 200, {
     "content-type": "application/json",
-    "Access-Control-Allow-Origin": "*",
     ...result.headers,
   });
   res.end(result.body ?? "");
-});
+}
 
-server.listen(PORT, () => {
+// Loopback only: nothing else on the network can reach the in-memory accounts and trips.
+server.listen(PORT, "127.0.0.1", () => {
   console.log(`Fog Mode local backend listening on http://localhost:${PORT}`);
 });

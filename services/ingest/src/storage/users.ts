@@ -1,14 +1,17 @@
 /**
  * The Users table: stores signed-up passenger profiles, credentials, and notification defaults.
  *
- * Keyed by `userId`, with a `by-email` GSI for unique login lookup.
+ * Keyed by `userId`. Each email also has a claim item, `userId = "EMAIL#<email>"`, written in the
+ * same transaction as the user: that is what keeps emails unique, because the `by-email` index is
+ * eventually consistent and two signups could both find it empty. Accounts made before the claim
+ * items existed are still found through the index.
  */
-import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   type DynamoDBDocumentClient,
   GetCommand,
-  PutCommand,
   QueryCommand,
+  TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { ContactLanguage, PublicUser } from "@fogmode/contracts";
 
@@ -34,6 +37,14 @@ export function normalizeUserEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/** The claim item has no `email` attribute, so it never shows up in the by-email index. */
+const emailClaimKey = (email: string) => `EMAIL#${normalizeUserEmail(email)}`;
+
+interface EmailClaim {
+  userId: string;
+  ownerUserId: string;
+}
+
 export function toPublicUser(user: UserRecord): PublicUser {
   return {
     userId: user.userId,
@@ -53,22 +64,35 @@ export class UsersRepository {
   ) {}
 
   async create(user: UserRecord): Promise<void> {
-    const existing = await this.getByEmail(user.email);
-    if (existing) {
-      throw new EmailAlreadyExistsError(user.email);
-    }
+    // Catches accounts that predate claim items; the transaction below catches the rest.
+    if (await this.getByEmail(user.email)) throw new EmailAlreadyExistsError(user.email);
+    const claim: EmailClaim = { userId: emailClaimKey(user.email), ownerUserId: user.userId };
     try {
       await this.db.send(
-        new PutCommand({
-          TableName: this.tableName,
-          Item: user,
-          ConditionExpression: "attribute_not_exists(userId)",
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Put: {
+                TableName: this.tableName,
+                Item: claim,
+                ConditionExpression: "attribute_not_exists(userId)",
+              },
+            },
+            {
+              Put: {
+                TableName: this.tableName,
+                Item: user,
+                ConditionExpression: "attribute_not_exists(userId)",
+              },
+            },
+          ],
         }),
       );
     } catch (error) {
-      if (error instanceof ConditionalCheckFailedException) {
-        throw new EmailAlreadyExistsError(user.email);
-      }
+      const emailTaken =
+        error instanceof TransactionCanceledException &&
+        error.CancellationReasons?.[0]?.Code === "ConditionalCheckFailed";
+      if (emailTaken) throw new EmailAlreadyExistsError(user.email);
       throw error;
     }
   }
@@ -80,7 +104,18 @@ export class UsersRepository {
     return response.Item as UserRecord | undefined;
   }
 
+  /** Strongly consistent through the claim item, so a login right after signup finds the user. */
   async getByEmail(email: string): Promise<UserRecord | undefined> {
+    const claim = await this.db.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { userId: emailClaimKey(email) },
+        ConsistentRead: true,
+      }),
+    );
+    const ownerUserId = (claim.Item as EmailClaim | undefined)?.ownerUserId;
+    if (ownerUserId) return this.get(ownerUserId);
+
     const response = await this.db.send(
       new QueryCommand({
         TableName: this.tableName,

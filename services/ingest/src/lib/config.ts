@@ -8,7 +8,8 @@ export interface Settings {
   tripsTableName: string;
   trainRunsTableName: string;
   usersTableName?: string;
-  jwtSecret?: string;
+  /** SSM SecureString holding the session-signing key; only the trips API is given it. */
+  jwtSecretParameter?: string;
   recordingsBucketName: string;
   railRadarApiKeyParameter: string;
   railRadarBaseUrl: string;
@@ -35,7 +36,7 @@ export function getSettings(): Settings {
     tripsTableName: required("TRIPS_TABLE_NAME"),
     trainRunsTableName: required("TRAIN_RUNS_TABLE_NAME"),
     usersTableName: optional("USERS_TABLE_NAME"),
-    jwtSecret: optional("JWT_SECRET"),
+    jwtSecretParameter: optional("JWT_SECRET_PARAMETER"),
     recordingsBucketName: required("RECORDINGS_BUCKET_NAME"),
     railRadarApiKeyParameter: required("RAILRADAR_API_KEY_PARAMETER"),
     railRadarBaseUrl: process.env.RAILRADAR_BASE_URL ?? RAILRADAR_BASE_URL,

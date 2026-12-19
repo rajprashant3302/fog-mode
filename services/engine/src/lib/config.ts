@@ -1,4 +1,5 @@
 /** Settings for the engine Lambdas, read from the environment that infra/terraform/modules/engine sets. */
+import { VoiceId } from "@aws-sdk/client-pinpoint-sms-voice-v2";
 
 export interface Settings {
   stage: string;
@@ -11,8 +12,8 @@ export interface Settings {
   voiceOriginationIdentity?: string;
   voiceConfigurationSetName?: string;
   voiceMaxPricePerMinute?: string;
-  voiceIdEn?: string;
-  voiceIdHi?: string;
+  voiceIdEn?: VoiceId;
+  voiceIdHi?: VoiceId;
   voiceAllowedNumbers: string[];
   voiceProvider?: "aws" | "twilio";
   twilioAccountSid?: string;
@@ -33,6 +34,16 @@ function required(name: string): string {
 function optional(name: string): string | undefined {
   const value = process.env[name]?.trim();
   return value ? value : undefined;
+}
+
+/** SendVoiceMessage rejects any other id, so a typo fails at start-up, not on every call. */
+function optionalVoiceId(name: string): VoiceId | undefined {
+  const value = optional(name)?.toUpperCase();
+  if (value === undefined) return undefined;
+  if (!(Object.values(VoiceId) as string[]).includes(value)) {
+    throw new Error(`${name} must be a SendVoiceMessage voice id such as RAVEENA, not ${value}`);
+  }
+  return value as VoiceId;
 }
 
 function optionalList(name: string): string[] {
@@ -57,8 +68,8 @@ export function getSettings(): Settings {
     voiceOriginationIdentity: optional("VOICE_ORIGINATION_IDENTITY"),
     voiceConfigurationSetName: optional("VOICE_CONFIGURATION_SET_NAME"),
     voiceMaxPricePerMinute: optional("VOICE_MAX_PRICE_PER_MINUTE"),
-    voiceIdEn: optional("VOICE_ID_EN"),
-    voiceIdHi: optional("VOICE_ID_HI"),
+    voiceIdEn: optionalVoiceId("VOICE_ID_EN"),
+    voiceIdHi: optionalVoiceId("VOICE_ID_HI"),
     voiceAllowedNumbers: optionalList("VOICE_ALLOWED_NUMBERS"),
     voiceProvider: parseVoiceProvider(optional("VOICE_PROVIDER")),
     twilioAccountSid: optional("TWILIO_ACCOUNT_SID"),

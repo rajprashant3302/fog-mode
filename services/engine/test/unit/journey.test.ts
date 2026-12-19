@@ -14,12 +14,14 @@ import { renderMessage } from "../../src/alerts/messages";
 import { connectionRiskChanged } from "../../src/events/details";
 import { type EngineDeps, processIngestEvent } from "../../src/handlers/risk-engine";
 import {
+  buildReason,
   evaluateJourney,
   journeyState,
   resolveConnection,
   withOnwardCheck,
 } from "../../src/journey/evaluate";
 import { parseIso } from "../../src/lib/clock";
+import { simulateJourney } from "../../src/model/simulate";
 import { connectionRef } from "../support/journey";
 
 // Three trains: ORG -> CHG on A, CHG -> MID on B, MID -> HOME on C. Two changes.
@@ -326,6 +328,23 @@ describe("evaluateJourney", () => {
   });
 });
 
+describe("simulateJourney", () => {
+  it("gives a later change the same samples whether or not an earlier one is decided", () => {
+    const trip = makeTrip();
+    const input = {
+      trip,
+      connections: connectionsOf(trip.legs),
+      updates: updatesOf(trainA({ delayMinutes: 20 }), trainB({ delayMinutes: 15 }), trainC()),
+      now: parseIso(NOW),
+      samples: 500,
+      foggyNight: true,
+    };
+    const open = simulateJourney(input)[1];
+    const afterFirstDecided = simulateJourney({ ...input, skip: new Set([0]) })[1];
+    expect(afterFirstDecided).toEqual(open);
+  });
+});
+
 describe("resolveConnection", () => {
   it("waits while the onward train hasn't left", () => {
     expect(resolveConnection("CHG", trainA({}, { actualArrival: at("22:05") }), trainB(), 8)).toBe(
@@ -346,6 +365,38 @@ describe("resolveConnection", () => {
     expect(
       resolveConnection("CHG", earlier, trainB({}, { actualDeparture: at("22:40") }), 8),
     ).toBeNull();
+  });
+});
+
+describe("buildReason", () => {
+  const connection = {
+    station: "CHG",
+    departing: { trainNumber: "22222" },
+  } as unknown as Parameters<typeof buildReason>[0];
+  const late = { trainNumber: "11111", delayMinutes: 25 } as unknown as Parameters<
+    typeof buildReason
+  >[1];
+
+  it("leads with the delay and keeps notes after it", () => {
+    const reason = buildReason(
+      connection,
+      late,
+      ["No platform data for CHG; using 12 min generic walk time."],
+      "Next train: 33333.",
+      "AT_RISK",
+    );
+    expect(reason).toBe(
+      "Train 11111 is 25 min late. No platform data for CHG; using 12 min generic walk time. Next train: 33333.",
+    );
+  });
+
+  it("falls back to the timetable sentence only when there is nothing else to say", () => {
+    expect(buildReason(connection, null, [], "", "WATCH")).toBe(
+      "Tracking connection from scheduled timetable.",
+    );
+    expect(buildReason(connection, null, ["Train 11111 is cancelled."], "", "WATCH")).toBe(
+      "Train 11111 is cancelled.",
+    );
   });
 });
 

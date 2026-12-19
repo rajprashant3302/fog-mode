@@ -10,8 +10,13 @@ describe("handlers", () => {
     expect(handlerFiles.sort()).toEqual(["risk-engine.ts", "telegram-notifier.ts"]);
   });
 
-  it.each(handlerFiles)("%s exports a handler", async (file) => {
-    const module = (await import(new URL(file, handlersDir).href)) as { handler?: unknown };
-    expect(typeof module.handler).toBe("function");
-  });
+  // The first import loads the AWS SDK and Powertools, which is slow on a cold or busy machine.
+  it.each(handlerFiles)(
+    "%s exports a handler",
+    async (file) => {
+      const module = (await import(new URL(file, handlersDir).href)) as { handler?: unknown };
+      expect(typeof module.handler).toBe("function");
+    },
+    30_000,
+  );
 });

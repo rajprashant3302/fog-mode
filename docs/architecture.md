@@ -136,23 +136,27 @@ alarms on the ops alerts topic.
 
 ### One passenger's trip stays theirs
 
-There are no accounts, so a trip's link is its key:
+Accounts are optional. Whether or not the passenger signed in, a trip's link is its key:
 
 - Every trip id is a random UUID (122 random bits), made on the server. Ids can't be guessed or
   counted, and two people creating trips at the same moment always get different ones.
 - There is no route that lists trips, and the API never scans the table for a caller. A wrong or
   guessed id answers 404, the same as a deleted trip.
 - Answers carry `cache-control: no-store`, and contact details come back masked
-  (`r***@example.com`). Trip pages are sent with `x-robots-tag: noindex, nofollow`.
-- The browser stores nothing: no cookies, local storage or account. Opening the site on another
-  device, or someone else opening it, shows only the landing page.
+  (`r***@example.com`); a phone number never comes back, only whether calls are on. Trip pages
+  are sent with `x-robots-tag: noindex, nofollow`.
+- A guest's browser stores nothing: no cookies, local storage or account. A signed-in
+  passenger's browser keeps one thing, the session (a JWT valid for 7 days, and their profile)
+  in local storage under `fogmode.auth`; signing out deletes it. The JWT is signed with a key
+  the deploy generates into SSM, which only the trips Lambda can read. Passwords are stored as
+  scrypt hashes, never as text.
 - Seeing a trip needs only its link; changing it needs its owner key. Creating a trip returns
   a random 256-bit key, once. Stopping the trip or sending a phone location must present it as
   `Authorization: Bearer <key>`, or the API answers 401 (no key) or 403 (wrong key) before
   touching anything. The Trips table keeps only the key's SHA-256, never the key, and the API
   never returns that hash.
 - The web app puts the key in the creator's link after `#key=`. Browsers never send that part
-  of a link to a server, not even in the Referer header, and the site stores nothing, so the key
+  of a link to a server, not even in the Referer header, and the site never stores it, so the key
   stays with whoever holds that link. The trip page offers the creator a view-only link to share
   instead, and a Stop alerts button that deletes the trip once they confirm. A trip saved before
   owner keys existed can't be changed by anyone.

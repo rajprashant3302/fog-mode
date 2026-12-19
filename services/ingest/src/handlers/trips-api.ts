@@ -74,12 +74,16 @@ const errorBody = (code: string, message: string, field?: string): ApiErrorBody 
  * The owner key's hash never goes out.
  */
 export function publicTrip({ ownerKeyHash: _hash, ...trip }: Trip): PublicTrip {
-  const { email, telegramChatId } = trip.contact;
+  const { email, telegramChatId, phone, callConsent, language } = trip.contact;
   return {
     ...trip,
     contact: {
       email: email ? email.replace(/^(.)[^@]*@/, "$1***@") : null,
       telegramChatId: telegramChatId ? `***${telegramChatId.slice(-3)}` : null,
+      // The number never goes out; the page only needs to know calls are on.
+      phone: null,
+      callConsent: Boolean(phone) && callConsent === true,
+      ...(language ? { language } : {}),
     },
   };
 }
@@ -183,7 +187,9 @@ function defaultAuth(): AuthService {
   if (auth) return auth;
   const { users, jwtSecret } = getServices();
   if (!users || !jwtSecret) {
-    throw new Error("Missing USERS_TABLE_NAME or JWT_SECRET configuration for auth routes");
+    throw new Error(
+      "Missing USERS_TABLE_NAME or JWT_SECRET_PARAMETER configuration for auth routes",
+    );
   }
   auth = new AuthService({ users, jwtSecret });
   return auth;

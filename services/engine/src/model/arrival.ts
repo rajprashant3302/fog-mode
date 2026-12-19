@@ -73,12 +73,18 @@ function profileDriftMinutes(
   return { chgAvg, remainingDrift: Math.max(0, chgAvg - lastAvg) };
 }
 
+/**
+ * How long the train has been overdue at a station it hasn't reported, at most
+ * MAX_STALENESS_MINUTES. Nothing observed at all (source "schedule") is not silence: there is no
+ * last report to be overdue from, and every stop since the origin would count.
+ */
 function overdueSilenceMinutes(update: TrainRunUpdated, changeStation: string, now: Date): number {
+  if (update.observedAt === null) return 0;
   const lastSeq = update.lastStation?.sequence ?? 0;
   const changeStop = findStop(update.stops, changeStation);
   const changeSeq = changeStop?.sequence ?? Number.POSITIVE_INFINITY;
   const observedDelayMs = Math.max(0, update.delayMinutes ?? 0) * 60_000;
-  const observedAtMs = update.observedAt ? parseIso(update.observedAt).getTime() : 0;
+  const observedAtMs = parseIso(update.observedAt).getTime();
   let maxOverdue = 0;
   for (const stop of update.stops) {
     if (stop.sequence <= lastSeq || stop.sequence > changeSeq) continue;
@@ -90,7 +96,7 @@ function overdueSilenceMinutes(update: TrainRunUpdated, changeStation: string, n
     const overdue = (now.getTime() - expectedAtMs) / 60_000;
     if (overdue > maxOverdue) maxOverdue = overdue;
   }
-  return maxOverdue;
+  return Math.min(maxOverdue, MAX_STALENESS_MINUTES);
 }
 
 /** One arrival delay in minutes per fog factor. */

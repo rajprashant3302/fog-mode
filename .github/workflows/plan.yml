@@ -82,7 +82,7 @@ jobs:
         working-directory: infra/terraform
         run: |
           set +e
-          terraform plan -no-color -detailed-exitcode -var-file="envs/${{ matrix.environment }}.tfvars" -out=tfplan
+          terraform plan -lock-timeout=10m -no-color -detailed-exitcode -var-file="envs/${{ matrix.environment }}.tfvars" -out=tfplan
           code=$?
           set -e
           if [ "$code" -eq 1 ]; then exit 1; fi

@@ -12,7 +12,7 @@ import {
 } from "../storage/users";
 import { ApiError } from "../trips/errors";
 import { signJwt, verifyJwt } from "./jwt";
-import { hashPassword, verifyPassword } from "./password";
+import { burnPasswordCheck, hashPassword, verifyPassword } from "./password";
 
 export interface UsersStore {
   create(user: UserRecord): Promise<void>;
@@ -22,13 +22,17 @@ export interface UsersStore {
 
 export interface AuthDeps {
   users: Pick<UsersRepository, "create" | "get" | "getByEmail"> | UsersStore;
-  jwtSecret: string;
+  /** The HS256 signing key, or a loader for it (the Lambda reads it from SSM). */
+  jwtSecret: string | (() => Promise<string>);
   clock?: () => Date;
   newUserId?: () => string;
 }
 
 const unauthorized = (message = "Sign in to continue") =>
   new ApiError(401, "UNAUTHORIZED", message);
+
+/** A shorter HS256 key can be brute-forced from any one token. */
+const MIN_SECRET_LENGTH = 32;
 
 export class AuthService {
   private readonly clock: () => Date;
@@ -39,11 +43,20 @@ export class AuthService {
     this.newUserId = deps.newUserId ?? randomUUID;
   }
 
-  private issueToken(user: UserRecord): AuthResponse {
+  private async secret(): Promise<string> {
+    const { jwtSecret } = this.deps;
+    const secret = typeof jwtSecret === "string" ? jwtSecret : await jwtSecret();
+    if (secret.length < MIN_SECRET_LENGTH) {
+      throw new Error(`The JWT signing secret must be at least ${MIN_SECRET_LENGTH} characters`);
+    }
+    return secret;
+  }
+
+  private async issueToken(user: UserRecord): Promise<AuthResponse> {
     const nowSeconds = Math.floor(this.clock().getTime() / 1000);
     const token = signJwt(
       { sub: user.userId, email: user.email, name: user.name },
-      this.deps.jwtSecret,
+      await this.secret(),
       { nowSeconds },
     );
     return { token, user: toPublicUser(user) };
@@ -90,7 +103,10 @@ export class AuthService {
   async login(request: LoginRequest): Promise<AuthResponse> {
     const email = normalizeUserEmail(request.email);
     const user = await this.deps.users.getByEmail(email);
-    if (!user || !verifyPassword(request.password, user.passwordHash)) {
+    const valid = user
+      ? verifyPassword(request.password, user.passwordHash)
+      : burnPasswordCheck(request.password);
+    if (!user || !valid) {
       throw new ApiError(401, "INVALID_CREDENTIALS", "Incorrect email or password");
     }
     logger.info("User logged in", { userId: user.userId });
@@ -100,7 +116,7 @@ export class AuthService {
   async requireUser(token: string | null): Promise<UserRecord> {
     if (!token) throw unauthorized("Missing bearer token");
     const nowSeconds = Math.floor(this.clock().getTime() / 1000);
-    const claims = verifyJwt(token, this.deps.jwtSecret, nowSeconds);
+    const claims = verifyJwt(token, await this.secret(), nowSeconds);
     if (!claims) throw unauthorized("Your session expired. Sign in again.");
     const user = await this.deps.users.get(claims.sub);
     if (!user) throw unauthorized("Your session is no longer valid. Sign in again.");

@@ -40,6 +40,11 @@ export interface RunState {
    * serve several trips. Polling stops once all are decided (runs/schedule.ts).
    */
   focusTimes: string[];
+  /**
+   * Goes up by one with every new watch. Stopping the polls is conditional on it, so a writer that
+   * read the run before a trip started watching it can't stop polling a run that trip needs.
+   */
+  watchVersion?: number;
   /** RailRadar's lastUpdatedAt for the last good data. */
   observedAt: string | null;
   delayMinutes: number | null;

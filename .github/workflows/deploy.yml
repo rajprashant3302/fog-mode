@@ -20,6 +20,12 @@ on:
 permissions:
   contents: read
 
+# One deploy at a time, in push order: an older run that builds slower must never apply its
+# bundles over a newer one. A queued run is replaced by a newer push, so the latest still ships.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   checks:
     uses: ./.github/workflows/checks.yml

@@ -8,7 +8,8 @@ import { Metrics } from "@aws-lambda-powertools/metrics";
 import { Tracer } from "@aws-lambda-powertools/tracer";
 
 export const logger = new Logger();
-export const metrics = new Metrics();
+// dev and prod share the namespace: the stage keeps each one's alarms to its own metrics.
+export const metrics = new Metrics({ defaultDimensions: { stage: process.env.STAGE ?? "local" } });
 export const tracer = new Tracer();
 
 /** Metric names used by CloudWatch alarms in infra/terraform/modules/ingest. Rename both or neither. */

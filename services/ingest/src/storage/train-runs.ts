@@ -7,8 +7,11 @@
  *
  * The due-polls index (pollStatus, nextPollAt) lists only ACTIVE runs, so the poller finds due
  * runs with one query. Writers update only the fields they change (updateState), so the poller
- * and the trips API never overwrite each other. The engine reads this table but never writes.
+ * and the trips API never overwrite each other. Focus times are appended atomically (watch), and
+ * polling stops only if no watch was added since the run was read (stopPolling). The engine reads
+ * this table but never writes.
  */
+import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
   type BatchGetCommandOutput,
@@ -77,7 +80,11 @@ export class TrainRunsRepository {
 
   async getState(runId: string): Promise<RunState | undefined> {
     const response = await this.db.send(
-      new GetCommand({ TableName: this.tableName, Key: { pk: runPk(runId), sk: STATE_SK } }),
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { pk: runPk(runId), sk: STATE_SK },
+        ConsistentRead: true,
+      }),
     );
     if (!response.Item) return undefined;
     const { pk: _, sk: __, [LEGACY_FOCUS_AT]: focusAt, focusTimes, ...state } = response.Item;
@@ -87,25 +94,80 @@ export class TrainRunsRepository {
     } as RunState;
   }
 
-  /** Create or replace the whole STATE item. Use updateState for an existing run. */
-  async putState(state: RunState): Promise<void> {
-    await this.db.send(
-      new PutCommand({
-        TableName: this.tableName,
-        Item: { ...state, pk: runPk(state.runId), sk: STATE_SK },
-      }),
-    );
+  /**
+   * Create the STATE item of a run nobody watched yet. False if it already exists (another trip
+   * got there first): then use watch.
+   */
+  async createState(state: RunState): Promise<boolean> {
+    try {
+      await this.db.send(
+        new PutCommand({
+          TableName: this.tableName,
+          Item: { ...state, watchVersion: 1, pk: runPk(state.runId), sk: STATE_SK },
+          ConditionExpression: "attribute_not_exists(pk)",
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof ConditionalCheckFailedException) return false;
+      throw error;
+    }
   }
 
-  /** Set some fields of an existing STATE item and remove others. */
-  async updateState(
+  /**
+   * A new trip watches an existing run: set `changes`, append its focus times (duplicates are
+   * dropped on read) and bump watchVersion, in one atomic update.
+   */
+  async watch(
     runId: string,
     changes: Partial<RunState>,
-    remove: readonly (keyof RunState)[] = [],
+    focusTimes: readonly string[],
   ): Promise<void> {
-    const names: Record<string, string> = {};
-    const values: Record<string, unknown> = {};
-    const sets: string[] = [];
+    const { focusTimes: _ignored, watchVersion: _too, ...rest } = changes;
+    await this.update(runId, rest, [], {
+      extraSets: ["#focus = list_append(if_not_exists(#focus, :empty), :focus)"],
+      add: "#version :one",
+      names: { "#focus": "focusTimes", "#version": "watchVersion" },
+      values: { ":empty": [], ":focus": [...focusTimes], ":one": 1 },
+    });
+  }
+
+  /** Stop polling, unless a trip started watching since `seenVersion` was read. False if one did. */
+  async stopPolling(runId: string, seenVersion: number | undefined): Promise<boolean> {
+    try {
+      await this.update(runId, {}, ["pollStatus", "nextPollAt"], {
+        condition:
+          seenVersion === undefined ? "attribute_not_exists(#version)" : "#version = :seen",
+        names: { "#version": "watchVersion" },
+        values: seenVersion === undefined ? {} : { ":seen": seenVersion },
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof ConditionalCheckFailedException) return false;
+      throw error;
+    }
+  }
+
+  /** Set some fields of an existing STATE item. Polling is stopped only through stopPolling. */
+  async updateState(runId: string, changes: Partial<RunState>): Promise<void> {
+    await this.update(runId, changes, []);
+  }
+
+  private async update(
+    runId: string,
+    changes: Partial<RunState>,
+    remove: readonly (keyof RunState)[],
+    extra: {
+      extraSets?: string[];
+      add?: string;
+      condition?: string;
+      names?: Record<string, string>;
+      values?: Record<string, unknown>;
+    } = {},
+  ): Promise<void> {
+    const names: Record<string, string> = { ...extra.names };
+    const values: Record<string, unknown> = { ...extra.values };
+    const sets: string[] = [...(extra.extraSets ?? [])];
     const removes: string[] = [];
     Object.entries(changes).forEach(([field, value], i) => {
       if (value === undefined || field === "runId") return;
@@ -118,7 +180,7 @@ export class TrainRunsRepository {
       names[`#r${i}`] = field;
       removes.push(`#r${i}`);
     });
-    if (sets.length === 0 && removes.length === 0) return;
+    if (sets.length === 0 && removes.length === 0 && !extra.add) return;
 
     await this.db.send(
       new UpdateCommand({
@@ -127,10 +189,15 @@ export class TrainRunsRepository {
         UpdateExpression: [
           sets.length ? `SET ${sets.join(", ")}` : "",
           removes.length ? `REMOVE ${removes.join(", ")}` : "",
-        ].join(" "),
-        ConditionExpression: "attribute_exists(pk)",
+          extra.add ? `ADD ${extra.add}` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        ConditionExpression: ["attribute_exists(pk)", extra.condition]
+          .filter(Boolean)
+          .join(" AND "),
         ExpressionAttributeNames: names,
-        ExpressionAttributeValues: sets.length ? values : undefined,
+        ExpressionAttributeValues: Object.keys(values).length ? values : undefined,
       }),
     );
   }

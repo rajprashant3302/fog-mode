@@ -78,7 +78,7 @@ resource "aws_cloudwatch_metric_alarm" "railradar_failures" {
   alarm_description   = "RailRadar calls are failing. Check the key, quota and RailRadar status."
   namespace           = "FogMode"
   metric_name         = "RailRadarFailures"
-  dimensions          = { service = "fogmode-ingest" }
+  dimensions          = { service = "fogmode-ingest", stage = var.environment }
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1

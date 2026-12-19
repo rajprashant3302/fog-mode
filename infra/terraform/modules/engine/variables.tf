@@ -89,3 +89,9 @@ variable "twilio_twiml_url" {
   type    = string
   default = ""
 }
+
+variable "data_protection" {
+  description = "Deletion protection and point-in-time recovery on this module's table."
+  type        = bool
+  default     = false
+}
