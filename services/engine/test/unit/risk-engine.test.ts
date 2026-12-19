@@ -13,6 +13,8 @@ import {
   processIngestEvent,
 } from "../../src/handlers/risk-engine";
 import { UserAlerts } from "../../src/notify/sns";
+import { MockCallProvider } from "../../src/notify/voice";
+import type { VoiceCallRecord } from "../../src/storage/voice-calls";
 
 const snsMock = mockClient(SNSClient);
 
@@ -339,5 +341,198 @@ describe("risk-engine handler", () => {
     expect(res.evaluated).toBe(0);
     expect(publishEvent).not.toHaveBeenCalled();
     expect(sendAlert).not.toHaveBeenCalled();
+  });
+
+  it("fans out email, Telegram, and call via MockCallProvider and dedupes on EventBridge retry", async () => {
+    let storedTrip = makeTrip({
+      alertState: null,
+      pushCount: 0,
+      contact: {
+        email: "traveller@example.com",
+        telegramChatId: "99999",
+        language: "hi",
+        phone: "+919876543210",
+        callConsent: true,
+      },
+    });
+    const callProvider = new MockCallProvider();
+    const callRecords: VoiceCallRecord[] = [];
+    const sentAlerts: unknown[] = [];
+
+    const deps: EngineDeps = {
+      trips: {
+        get: async () => storedTrip,
+        writeVerdict: async (_id, write) => {
+          if (write.expectedPushCount !== storedTrip.pushCount) return false;
+          storedTrip = {
+            ...storedTrip,
+            verdict: write.verdict,
+            alertState: write.alertState,
+            pushCount: write.pushCount,
+          };
+          return true;
+        },
+      },
+      trainRuns: {
+        watcherTripIds: async () => [storedTrip.tripId],
+        getState: async (runId) => ({
+          runId,
+          trainNumber: "67890",
+          startDate: "2026-12-18",
+          lastUpdate: makeLeg2Update(),
+        }),
+      },
+      publisher: { publish: async () => {} },
+      alerts: {
+        subscribeEmail: async () => {},
+        publish: async (alert) => {
+          sentAlerts.push(alert);
+          return "msg-1";
+        },
+      },
+      callProvider: {
+        placeCall: async (input) => {
+          const res = await callProvider.placeCall(input);
+          callRecords.push({
+            tripId: input.tripId,
+            alertKey: input.alertKey,
+            providerCallId: res.providerCallId,
+            status: res.status,
+            toNumber: input.toNumber,
+            language: input.context.language,
+            voiceId: "ADITI",
+            lastEventType: null,
+            statusEvents: [],
+            createdAt: "2026-12-18T21:00:00+05:30",
+            updatedAt: "2026-12-18T21:00:00+05:30",
+          });
+          return res;
+        },
+      },
+      voiceCalls: {
+        listCallsForTrip: async (tripId) => callRecords.filter((r) => r.tripId === tripId),
+      },
+      stage: "dev",
+      voiceAllowedNumbers: ["+919876543210"],
+    };
+
+    const event = wrapTrainRunEvent(makeLeg1Update({ delayMinutes: 45 }));
+
+    const first = await processIngestEvent(event, deps);
+    expect(first.evaluated).toBe(1);
+    expect(sentAlerts).toHaveLength(2);
+    expect(callProvider.calls).toHaveLength(1);
+    expect(callProvider.calls[0]?.context.language).toBe("hi");
+
+    // EventBridge retries the exact same event: dedupe key prevents a second call.
+    const retry = await processIngestEvent(event, deps);
+    expect(retry.evaluated).toBe(0);
+    expect(sentAlerts).toHaveLength(2);
+    expect(callProvider.calls).toHaveLength(1);
+  });
+
+  it("caps calls at 2 per trip across AT_RISK, LIKELY_MISSED, and recommended-train changes", async () => {
+    let storedTrip = makeTrip({
+      alertState: null,
+      pushCount: 0,
+      contact: {
+        email: "traveller@example.com",
+        telegramChatId: null,
+        language: "en",
+        phone: "+919876543210",
+        callConsent: true,
+      },
+    });
+    const callProvider = new MockCallProvider();
+    const callRecords: VoiceCallRecord[] = [];
+    const sentAlerts: unknown[] = [];
+
+    const deps: EngineDeps = {
+      trips: {
+        get: async () => storedTrip,
+        writeVerdict: async (_id, write) => {
+          if (write.expectedPushCount !== storedTrip.pushCount) return false;
+          storedTrip = {
+            ...storedTrip,
+            verdict: write.verdict,
+            alertState: write.alertState,
+            pushCount: write.pushCount,
+          };
+          return true;
+        },
+      },
+      trainRuns: {
+        watcherTripIds: async () => [storedTrip.tripId],
+        getState: async (runId) => ({
+          runId,
+          trainNumber: "67890",
+          startDate: "2026-12-18",
+          lastUpdate: makeLeg2Update(),
+        }),
+      },
+      publisher: { publish: async () => {} },
+      alerts: {
+        subscribeEmail: async () => {},
+        publish: async (alert) => {
+          sentAlerts.push(alert);
+          return "msg-1";
+        },
+      },
+      callProvider: {
+        placeCall: async (input) => {
+          const res = await callProvider.placeCall(input);
+          callRecords.push({
+            tripId: input.tripId,
+            alertKey: input.alertKey,
+            providerCallId: res.providerCallId,
+            status: res.status,
+            toNumber: input.toNumber,
+            language: input.context.language,
+            voiceId: "RAVEENA",
+            lastEventType: null,
+            statusEvents: [],
+            createdAt: "2026-12-18T21:00:00+05:30",
+            updatedAt: "2026-12-18T21:00:00+05:30",
+          });
+          return res;
+        },
+      },
+      voiceCalls: {
+        listCallsForTrip: async (tripId) => callRecords.filter((r) => r.tripId === tripId),
+      },
+      stage: "dev",
+      voiceAllowedNumbers: ["+919876543210"],
+    };
+
+    // 1. Enters AT_RISK -> call 1
+    await processIngestEvent(wrapTrainRunEvent(makeLeg1Update({ delayMinutes: 25 })), deps);
+    expect(callProvider.calls).toHaveLength(1);
+
+    // 2. Escalates to LIKELY_MISSED -> call 2
+    await processIngestEvent(
+      wrapTrainRunEvent(
+        makeLeg1Update({
+          now: "2026-12-18T21:10:00+05:30",
+          observedAt: "2026-12-18T21:08:00+05:30",
+          delayMinutes: 40,
+        }),
+      ),
+      deps,
+    );
+    expect(callProvider.calls).toHaveLength(2);
+
+    // 3. Recommended train changes (54321 -> 54329) -> email sends, 3rd call blocked by 2-per-trip cap
+    await processIngestEvent(
+      wrapTrainRunEvent(
+        makeLeg1Update({
+          now: "2026-12-18T21:20:00+05:30",
+          observedAt: "2026-12-18T21:18:00+05:30",
+          delayMinutes: 55,
+        }),
+      ),
+      deps,
+    );
+    expect(sentAlerts).toHaveLength(3);
+    expect(callProvider.calls).toHaveLength(2);
   });
 });

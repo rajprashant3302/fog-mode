@@ -175,6 +175,13 @@ describe("POST /trips", () => {
     assertMatchesContract(trip, "trip");
     expect(trip.legs.map((leg) => leg.runId)).toEqual(["12001#2026-12-18", "15002#2026-12-17"]);
     expect(trip.legs[0].coach).toBe("B3");
+    expect(trip.contact).toEqual({
+      email: "rider@example.com",
+      telegramChatId: null,
+      language: "en",
+      phone: null,
+      callConsent: false,
+    });
     expect(trip.reference.coachPositions).toEqual({
       "12001#2026-12-18": { platform: "4", coachIndex: 2, totalCoaches: 2 },
       "15002#2026-12-17": null,
@@ -261,6 +268,133 @@ describe("POST /trips", () => {
       body: "{nope",
     } as APIGatewayProxyEventV2);
     expect(errorOf(result).code).toBe("INVALID_JSON");
+  });
+
+  describe("contact validation", () => {
+    it("accepts telegramChatId alone without email or phone", async () => {
+      const { route } = setup();
+      const result = await route(
+        event("POST /trips", { ...REQUEST, contact: { telegramChatId: "123456" } }),
+      );
+      expect(result.statusCode).toBe(201);
+      expect(bodyOf<Trip>(result).contact).toEqual({
+        email: null,
+        telegramChatId: "123456",
+        language: "en",
+        phone: null,
+        callConsent: false,
+      });
+    });
+
+    it("accepts a +91 phone alone with language hi and callConsent true", async () => {
+      const { route } = setup();
+      const result = await route(
+        event("POST /trips", {
+          ...REQUEST,
+          contact: { phone: "+919876543210", language: "hi", callConsent: true },
+        }),
+      );
+      expect(result.statusCode).toBe(201);
+      const trip = bodyOf<Trip>(result);
+      assertMatchesContract(trip, "trip");
+      expect(trip.contact).toEqual({
+        email: null,
+        telegramChatId: null,
+        language: "hi",
+        phone: "+919876543210",
+        callConsent: true,
+      });
+    });
+
+    it("accepts a phone without callConsent and defaults callConsent to false", async () => {
+      const { route } = setup();
+      const result = await route(
+        event("POST /trips", {
+          ...REQUEST,
+          contact: { phone: "+919876543210" },
+        }),
+      );
+      expect(result.statusCode).toBe(201);
+      expect(bodyOf<Trip>(result).contact).toEqual({
+        email: null,
+        telegramChatId: null,
+        language: "en",
+        phone: "+919876543210",
+        callConsent: false,
+      });
+    });
+
+    it.each([
+      { label: "omitted contact", contact: undefined },
+      { label: "empty contact", contact: {} },
+      {
+        label: "all contact methods null or blank",
+        contact: {
+          email: "  ",
+          telegramChatId: null,
+          phone: "",
+          language: "hi",
+          callConsent: true,
+        },
+      },
+    ])("rejects $label because at least one contact method is required", async ({ contact }) => {
+      const { route, calls } = setup();
+      const payload =
+        contact === undefined
+          ? (({ contact: _c, ...rest }) => rest)(REQUEST)
+          : { ...REQUEST, contact };
+      const result = await route(event("POST /trips", payload));
+      expect(result.statusCode).toBe(400);
+      expect(errorOf(result)).toMatchObject({ code: "VALIDATION_ERROR", field: "contact" });
+      expect(calls).toEqual([]);
+    });
+
+    it.each([
+      "9876543210",
+      "+12065550142",
+      "+91987654321",
+      "+9198765432100",
+      "+91-9876543210",
+      "+91 9876543210",
+      919876543210,
+    ])("rejects invalid phone %j", async (phone) => {
+      const { route, calls } = setup();
+      const result = await route(
+        event("POST /trips", { ...REQUEST, contact: { email: "rider@example.com", phone } }),
+      );
+      expect(result.statusCode).toBe(400);
+      expect(errorOf(result)).toMatchObject({ code: "VALIDATION_ERROR", field: "contact.phone" });
+      expect(calls).toEqual([]);
+    });
+
+    it.each(["fr", "", 42])("rejects invalid language %j", async (language) => {
+      const { route, calls } = setup();
+      const result = await route(
+        event("POST /trips", { ...REQUEST, contact: { email: "rider@example.com", language } }),
+      );
+      expect(result.statusCode).toBe(400);
+      expect(errorOf(result)).toMatchObject({
+        code: "VALIDATION_ERROR",
+        field: "contact.language",
+      });
+      expect(calls).toEqual([]);
+    });
+
+    it.each(["true", 1, "no"])("rejects non-boolean callConsent %j", async (callConsent) => {
+      const { route, calls } = setup();
+      const result = await route(
+        event("POST /trips", {
+          ...REQUEST,
+          contact: { email: "rider@example.com", callConsent },
+        }),
+      );
+      expect(result.statusCode).toBe(400);
+      expect(errorOf(result)).toMatchObject({
+        code: "VALIDATION_ERROR",
+        field: "contact.callConsent",
+      });
+      expect(calls).toEqual([]);
+    });
   });
 });
 

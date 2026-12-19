@@ -7,6 +7,7 @@
  * documents, which a hackathon team doesn't have.
  */
 import { PublishCommand, type SNSClient, SubscribeCommand } from "@aws-sdk/client-sns";
+import { logger } from "../lib/observability";
 
 export type Channel = "email" | "telegram";
 
@@ -45,15 +46,27 @@ export class UserAlerts {
 
   /** Subscribe an address to one trip's alerts. AWS emails them a confirmation link first. */
   async subscribeEmail(tripId: string, email: string): Promise<void> {
-    await this.sns.send(
-      new SubscribeCommand({
-        TopicArn: this.topicArn,
-        Protocol: "email",
-        Endpoint: email,
-        Attributes: {
-          FilterPolicy: JSON.stringify({ tripId: [tripId], channel: ["email"] }),
-        },
-      }),
-    );
+    try {
+      await this.sns.send(
+        new SubscribeCommand({
+          TopicArn: this.topicArn,
+          Protocol: "email",
+          Endpoint: email,
+          Attributes: {
+            FilterPolicy: JSON.stringify({ tripId: [tripId], channel: ["email"] }),
+          },
+        }),
+      );
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      const message = error instanceof Error ? error.message : String(error);
+      if (name === "InvalidParameterException" && message.includes("Subscription already exists")) {
+        logger.warn("Email already subscribed to alerts topic with another trip filter", {
+          tripId,
+        });
+        return;
+      }
+      throw error;
+    }
   }
 }

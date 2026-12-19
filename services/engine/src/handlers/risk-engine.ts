@@ -22,6 +22,7 @@
  */
 import { injectLambdaContext } from "@aws-lambda-powertools/logger/middleware";
 import { logMetrics } from "@aws-lambda-powertools/metrics/middleware";
+import { getParameter } from "@aws-lambda-powertools/parameters/ssm";
 import { captureLambdaHandler } from "@aws-lambda-powertools/tracer/middleware";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
@@ -37,7 +38,6 @@ import {
 } from "@fogmode/contracts";
 import middy from "@middy/core";
 import type { EventBridgeEvent } from "aws-lambda";
-import { renderMessage } from "../alerts/messages";
 import { MAX_PUSHES_PER_TRIP, shouldPush } from "../alerts/policy";
 import { FINAL_STATES, nextState } from "../alerts/states";
 import {
@@ -52,9 +52,12 @@ import { getSettings } from "../lib/config";
 import { logger, metrics, tracer } from "../lib/observability";
 import { findStop } from "../model/arrival";
 import { simulateConnection } from "../model/simulate";
+import { fanOutAlerts } from "../notify/fanout";
 import { UserAlerts } from "../notify/sns";
+import { type CallProvider, createDefaultCallProvider } from "../notify/voice";
 import { TrainRunsReader } from "../storage/train-runs";
 import { TripsStore } from "../storage/trips";
+import { VoiceCallsStore } from "../storage/voice-calls";
 
 export type IngestEvent =
   | EventBridgeEvent<typeof DETAIL_TYPE.trainRunUpdated, TrainRunUpdated>
@@ -65,6 +68,10 @@ export interface EngineDeps {
   trainRuns: Pick<TrainRunsReader, "watcherTripIds" | "getState">;
   publisher: Pick<EventPublisher, "publish">;
   alerts: Pick<UserAlerts, "publish" | "subscribeEmail">;
+  callProvider?: CallProvider;
+  voiceCalls?: Pick<VoiceCallsStore, "listCallsForTrip">;
+  stage?: string;
+  voiceAllowedNumbers?: readonly string[];
 }
 
 let cachedDeps: EngineDeps | undefined;
@@ -73,11 +80,41 @@ function getDeps(): EngineDeps {
   if (cachedDeps) return cachedDeps;
   const settings = getSettings();
   const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+  const voiceCalls = settings.voiceCallsTableName
+    ? new VoiceCallsStore(settings.voiceCallsTableName, db)
+    : undefined;
   cachedDeps = {
     trips: new TripsStore(settings.tripsTableName, db),
     trainRuns: new TrainRunsReader(settings.trainRunsTableName, db),
     publisher: new EventPublisher(settings.eventBusName, new EventBridgeClient({})),
     alerts: new UserAlerts(settings.userAlertsTopicArn, new SNSClient({})),
+    voiceCalls,
+    callProvider: createDefaultCallProvider({
+      voiceProvider: settings.voiceProvider,
+      originationIdentity: settings.voiceOriginationIdentity,
+      configurationSetName: settings.voiceConfigurationSetName,
+      maxPricePerMinute: settings.voiceMaxPricePerMinute,
+      voiceIds: {
+        ...(settings.voiceIdEn ? { en: settings.voiceIdEn } : {}),
+        ...(settings.voiceIdHi ? { hi: settings.voiceIdHi } : {}),
+      },
+      twilio: {
+        accountSid: settings.twilioAccountSid,
+        authToken: settings.twilioAuthToken,
+        getAuthToken: settings.twilioAuthTokenParameter
+          ? () =>
+              getParameter(settings.twilioAuthTokenParameter as string, {
+                decrypt: true,
+                maxAge: 300,
+              })
+          : undefined,
+        fromNumber: settings.twilioFromNumber,
+        twimlUrl: settings.twilioTwimlUrl,
+      },
+      store: voiceCalls,
+    }),
+    stage: settings.stage,
+    voiceAllowedNumbers: settings.voiceAllowedNumbers,
   };
   return cachedDeps;
 }
@@ -280,24 +317,15 @@ async function evaluateTrip(
     await deps.publisher.publish(DETAIL_TYPE.connectionRiskChanged, [detail]);
 
     if (push) {
-      const msg = renderMessage(detail);
-      if (trip.contact.email) {
-        await deps.alerts.publish({
-          tripId: trip.tripId,
-          channel: "email",
-          subject: msg.subject,
-          text: msg.text,
-        });
-      }
-      if (trip.contact.telegramChatId) {
-        await deps.alerts.publish({
-          tripId: trip.tripId,
-          channel: "telegram",
-          subject: msg.subject,
-          text: msg.text,
-          telegramChatId: trip.contact.telegramChatId,
-        });
-      }
+      await fanOutAlerts({
+        trip,
+        change: detail,
+        alerts: deps.alerts,
+        callProvider: deps.callProvider,
+        voiceCalls: deps.voiceCalls,
+        stage: deps.stage,
+        allowedNumbers: deps.voiceAllowedNumbers,
+      });
     }
   }
 

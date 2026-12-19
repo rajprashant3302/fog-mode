@@ -17,8 +17,11 @@ const STATION_CODE = /^[A-Z0-9]{1,10}$/;
 const COACH = /^[A-Z0-9]{1,6}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TELEGRAM_CHAT_ID = /^-?\d{1,20}$/;
+const INDIAN_PHONE = /^\+91[0-9]{10}$/;
 const TRIP_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const PERSON_FACTORS: readonly PersonFactor[] = ["light", "luggage", "elderly", "wheelchair"];
+const CONTACT_LANGUAGES = ["en", "hi"] as const;
+type ContactLanguage = (typeof CONTACT_LANGUAGES)[number];
 
 const invalid = (field: string, message: string) =>
   new ApiError(400, "VALIDATION_ERROR", message, field);
@@ -128,17 +131,59 @@ export function parseCreateTripRequest(body: unknown): CreateTripRequest {
     throw invalid("personFactor", "Choose how quickly you can change trains");
   }
 
-  const contact = request.contact === undefined ? {} : fields(request.contact, "contact");
+  const contact = parseContact(request.contact);
+
+  return { legs, changeStation, personFactor, contact };
+}
+
+function parseContact(raw: unknown): CreateTripRequest["contact"] {
+  const contact = raw === undefined ? {} : fields(raw, "contact");
+
   const email = optionalText(contact.email);
   if (email && (email.length > 254 || !EMAIL.test(email))) {
     throw invalid("contact.email", "Check the email address");
   }
+
   const telegramChatId = optionalText(contact.telegramChatId);
   if (telegramChatId && !TELEGRAM_CHAT_ID.test(telegramChatId)) {
     throw invalid("contact.telegramChatId", "A Telegram chat ID is a number");
   }
 
-  return { legs, changeStation, personFactor, contact: { email, telegramChatId } };
+  if (contact.phone !== undefined && contact.phone !== null && typeof contact.phone !== "string") {
+    throw invalid("contact.phone", "Enter an Indian phone number as +91 followed by 10 digits");
+  }
+  const phone = optionalText(contact.phone);
+  if (phone && !INDIAN_PHONE.test(phone)) {
+    throw invalid("contact.phone", "Enter an Indian phone number as +91 followed by 10 digits");
+  }
+
+  let language: ContactLanguage = "en";
+  if (contact.language !== undefined && contact.language !== null) {
+    if (
+      typeof contact.language !== "string" ||
+      !CONTACT_LANGUAGES.includes(contact.language as ContactLanguage)
+    ) {
+      throw invalid("contact.language", "Language must be en or hi");
+    }
+    language = contact.language as ContactLanguage;
+  }
+
+  let callConsent = false;
+  if (contact.callConsent !== undefined && contact.callConsent !== null) {
+    if (typeof contact.callConsent !== "boolean") {
+      throw invalid("contact.callConsent", "callConsent must be true or false");
+    }
+    callConsent = contact.callConsent;
+  }
+
+  if (!email && !telegramChatId && !phone) {
+    throw invalid(
+      "contact",
+      "Enter at least one contact method: email, Telegram chat ID, or phone",
+    );
+  }
+
+  return { email, telegramChatId, language, phone, callConsent };
 }
 
 export function parseLocationFix(body: unknown): LocationFix {

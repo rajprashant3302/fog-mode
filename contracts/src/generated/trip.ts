@@ -17,6 +17,18 @@ export interface Trip {
   contact: {
     email: string | null;
     telegramChatId: string | null;
+    /**
+     * Preferred alert language.
+     */
+    language?: "en" | "hi";
+    /**
+     * Indian mobile number in E.164 format (+91 followed by 10 digits).
+     */
+    phone?: string | null;
+    /**
+     * True only when the passenger consented to voice calls. Phone without callConsent true means no call.
+     */
+    callConsent?: boolean;
   };
   /**
    * How quickly the person can change trains. Feeds the T model.

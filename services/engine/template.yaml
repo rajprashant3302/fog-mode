@@ -25,6 +25,34 @@ Parameters:
     Type: String
     Default: INFO
     AllowedValues: [DEBUG, INFO, WARNING, ERROR]
+  VoiceOriginationIdentity:
+    Type: String
+    Default: ""
+    Description: Optional AWS End User Messaging voice origination number/pool ARN.
+  VoiceConfigurationSetName:
+    Type: String
+    Default: ""
+    Description: Optional AWS End User Messaging configuration set for voice status events.
+  VoiceAllowedNumbers:
+    Type: String
+    Default: ""
+    Description: Comma-separated E.164 phone numbers allowed to receive dev voice calls.
+  VoiceProvider:
+    Type: String
+    Default: ""
+    Description: Optional voice provider override (twilio or aws).
+  TwilioAccountSid:
+    Type: String
+    Default: ""
+    Description: Optional Twilio Account SID when using Twilio voice calls.
+  TwilioFromNumber:
+    Type: String
+    Default: ""
+    Description: Optional Twilio caller phone number in E.164 format.
+  TwilioTwimlUrl:
+    Type: String
+    Default: ""
+    Description: Optional TwiML Bin URL for Twilio trial accounts (replaces inline Twiml).
 
 # Code: `npm run build` bundles src/handlers/<name>.ts into dist/<name>/index.js, which each
 # function's CodeUri points at. Deploy with `sam deploy` (not `sam build`): see docs/runbook.md.
@@ -48,6 +76,15 @@ Globals:
         TRAIN_RUNS_TABLE_NAME: !Ref TrainRunsTableName
         USER_ALERTS_TOPIC_ARN: !Ref UserAlertsTopic
         TELEGRAM_BOT_TOKEN_PARAMETER: !Sub /fogmode/${Stage}/telegram-bot-token
+        VOICE_CALLS_TABLE_NAME: !Ref VoiceCallsTable
+        VOICE_ORIGINATION_IDENTITY: !Ref VoiceOriginationIdentity
+        VOICE_CONFIGURATION_SET_NAME: !Ref VoiceConfigurationSetName
+        VOICE_ALLOWED_NUMBERS: !Ref VoiceAllowedNumbers
+        VOICE_PROVIDER: !Ref VoiceProvider
+        TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+        TWILIO_FROM_NUMBER: !Ref TwilioFromNumber
+        TWILIO_TWIML_URL: !Ref TwilioTwimlUrl
+        TWILIO_AUTH_TOKEN_PARAMETER: !Sub /fogmode/${Stage}/twilio-auth-token
 
 Resources:
   # ---------------------------------------------------------------- risk engine
@@ -88,6 +125,8 @@ Resources:
             TopicName: !GetAtt UserAlertsTopic.TopicName
         - SQSSendMessagePolicy:
             QueueName: !GetAtt RiskEngineDeadLetterQueue.QueueName
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fogmode/${Stage}/twilio-auth-token
         - Statement:
             - Sid: SubscribePassengersToTheirTrip
               Effect: Allow
@@ -107,6 +146,20 @@ Resources:
                   dynamodb:Attributes: [tripId, verdict, alertState, pushCount]
                 StringEqualsIfExists:
                   dynamodb:ReturnValues: [NONE, UPDATED_OLD, UPDATED_NEW]
+            - Sid: SendVoiceAlerts
+              Effect: Allow
+              Action: sms-voice:SendVoiceMessage
+              Resource: !Sub arn:${AWS::Partition}:sms-voice:${AWS::Region}:${AWS::AccountId}:*
+            - Sid: VoiceCallsTableAccess
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt VoiceCallsTable.Arn
+                - !Sub "${VoiceCallsTable.Arn}/index/*"
 
   RiskEngineDeadLetterQueue:
     Type: AWS::SQS::Queue
@@ -140,6 +193,36 @@ Resources:
     Type: AWS::SNS::Topic
     Properties:
       TopicName: !Sub fogmode-${Stage}-user-alerts
+
+  VoiceCallsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fogmode-${Stage}-voice-calls
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: tripId
+          AttributeType: S
+        - AttributeName: alertKey
+          AttributeType: S
+        - AttributeName: providerCallId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tripId
+          KeyType: HASH
+        - AttributeName: alertKey
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: by-provider-call-id
+          KeySchema:
+            - AttributeName: providerCallId
+              KeyType: HASH
+          Projection:
+            ProjectionType: KEYS_ONLY
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
 
   TelegramNotifierFunction:
     Type: AWS::Serverless::Function

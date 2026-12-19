@@ -99,6 +99,9 @@ export class TripsService {
       contact: {
         email: request.contact.email ?? null,
         telegramChatId: request.contact.telegramChatId ?? null,
+        language: request.contact.language ?? "en",
+        phone: request.contact.phone ?? null,
+        callConsent: request.contact.callConsent ?? false,
       },
       personFactor: request.personFactor,
       legs: [legOf(legs[0]), legOf(legs[1])],
