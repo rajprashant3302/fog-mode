@@ -139,7 +139,7 @@ describe("reference data", () => {
     ]);
     assertMatchesContract(
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         tripId: "t",
         createdAt: "2026-12-18T20:00:00+05:30",
         expiresAt: 1,
@@ -163,13 +163,18 @@ describe("reference data", () => {
             coach: null,
           },
         ],
-        changeStation: "B",
         reference: {
           fetchedAt: null,
           delayProfiles: {},
-          coachPositions: {},
-          alternatives: trains,
-          stationPlatformCount: null,
+          connections: [
+            {
+              station: "B",
+              arriving: null,
+              departing: null,
+              alternatives: trains,
+              platformCount: null,
+            },
+          ],
         },
         verdict: null,
         alertState: null,

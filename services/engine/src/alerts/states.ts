@@ -7,7 +7,7 @@
  *
  * A fresh report is a TrainRunUpdated with newly observed data (source live or phone, newer
  * observedAt). Ticks and stale data can lower confidence but never escalate on their own:
- * escalate only on news. MADE and MISSED are final, set once leg 2 has left.
+ * escalate only on news. MADE and MISSED are final, set per change once its onward train has left.
  */
 import type { AlertState } from "@fogmode/contracts";
 

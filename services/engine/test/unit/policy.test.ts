@@ -128,6 +128,9 @@ describe("connectionRiskChanged and renderMessage", () => {
     const detail = connectionRiskChanged({
       tripId: "trip_1",
       now: parseIso("2026-12-18T21:04:00+05:30"),
+      station: "CNB",
+      connectionIndex: 0,
+      connectionCount: 1,
       previousState: "AT_RISK",
       state: "AT_RISK",
       previousRecommendedTrain: "54321",
@@ -141,6 +144,7 @@ describe("connectionRiskChanged and renderMessage", () => {
           departure: "2026-12-18T23:55:00+05:30",
           makeProbability: 0.91,
           expectedArrival: "2026-12-19T03:30:00+05:30",
+          keepsNextConnection: null,
         },
       ],
       push: true,

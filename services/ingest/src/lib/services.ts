@@ -6,6 +6,7 @@ import { RailRadarClient } from "../railradar/client";
 import { createDocumentClient } from "../storage/dynamo";
 import { RecordingsStore } from "../storage/recordings";
 import { RouteStore } from "../storage/routes";
+import { StationListStore } from "../storage/stations";
 import { TrainRunsRepository } from "../storage/train-runs";
 import { TripsRepository } from "../storage/trips";
 import { getSettings } from "./config";
@@ -16,6 +17,7 @@ export interface Services {
   runs: TrainRunsRepository;
   recordings: RecordingsStore;
   routes: RouteStore;
+  stationLists: StationListStore;
   publisher: EventPublisher;
   /** The key is read from SSM and cached for five minutes. */
   railRadar: () => Promise<RailRadarClient>;
@@ -33,6 +35,7 @@ export function getServices(): Services {
     runs: new TrainRunsRepository(settings.trainRunsTableName, db),
     recordings: new RecordingsStore(settings.recordingsBucketName, s3),
     routes: new RouteStore(settings.recordingsBucketName, s3),
+    stationLists: new StationListStore(settings.recordingsBucketName, s3),
     publisher: new EventPublisher(
       settings.eventBusName,
       tracer.captureAWSv3Client(new EventBridgeClient({})),

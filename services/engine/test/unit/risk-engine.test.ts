@@ -1,9 +1,12 @@
 import { PublishCommand, SNSClient, SubscribeCommand } from "@aws-sdk/client-sns";
 import {
+  type AlertState,
   type ConnectionRiskChanged,
+  type ConnectionVerdict,
   DETAIL_TYPE,
   type TrainRunUpdated,
   type Trip,
+  type Verdict,
 } from "@fogmode/contracts";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +16,7 @@ import {
   processIngestEvent,
 } from "../../src/handlers/risk-engine";
 import { recipientKey, UserAlerts } from "../../src/notify/sns";
+import { connectionRef } from "../support/journey";
 
 const snsMock = mockClient(SNSClient);
 
@@ -22,13 +26,12 @@ beforeEach(() => {
 
 function makeTrip(overrides: Partial<Trip> = {}): Trip {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tripId: "trip_re_1",
     createdAt: "2026-12-18T17:30:00+05:30",
     expiresAt: 1797716700,
     contact: { email: "traveller@example.com", telegramChatId: "99999" },
     personFactor: "light",
-    changeStation: "CHG",
     legs: [
       {
         trainNumber: "12345",
@@ -50,20 +53,23 @@ function makeTrip(overrides: Partial<Trip> = {}): Trip {
     reference: {
       fetchedAt: "2026-12-18T17:30:02+05:30",
       delayProfiles: {},
-      coachPositions: {},
-      alternatives: [
-        {
-          trainNumber: "54321",
-          scheduledDeparture: "2026-12-18T23:20:00+05:30",
-          scheduledArrival: "2026-12-19T02:30:00+05:30",
-        },
-        {
-          trainNumber: "54329",
-          scheduledDeparture: "2026-12-19T00:30:00+05:30",
-          scheduledArrival: "2026-12-19T03:45:00+05:30",
-        },
+      connections: [
+        connectionRef("CHG", {
+          alternatives: [
+            {
+              trainNumber: "54321",
+              scheduledDeparture: "2026-12-18T23:20:00+05:30",
+              scheduledArrival: "2026-12-19T02:30:00+05:30",
+            },
+            {
+              trainNumber: "54329",
+              scheduledDeparture: "2026-12-19T00:30:00+05:30",
+              scheduledArrival: "2026-12-19T03:45:00+05:30",
+            },
+          ],
+          platformCount: 6,
+        }),
       ],
-      stationPlatformCount: 6,
     },
     verdict: null,
     alertState: null,
@@ -72,9 +78,42 @@ function makeTrip(overrides: Partial<Trip> = {}): Trip {
   };
 }
 
+/** A one-change verdict at CHG in the given state, as the engine last wrote it. */
+function verdictAt(
+  state: AlertState,
+  overrides: Partial<ConnectionVerdict> = {},
+  updatedAt = "2026-12-18T20:50:00+05:30",
+): Verdict {
+  return {
+    updatedAt,
+    missProbability: overrides.missProbability ?? 0.3,
+    focus: 0,
+    connections: [
+      {
+        station: "CHG",
+        state,
+        missProbability: 0.3,
+        scheduledArrival: "2026-12-18T22:00:00+05:30",
+        scheduledDeparture: "2026-12-18T22:40:00+05:30",
+        arrivalRange: {
+          p10: "2026-12-18T22:00:00+05:30",
+          p50: "2026-12-18T22:10:00+05:30",
+          p90: "2026-12-18T22:20:00+05:30",
+        },
+        transferMinutes: { p10: 10, p50: 12, p90: 15 },
+        sourceLine: "Live, 2 min ago",
+        reason: "r",
+        decideBy: null,
+        alternatives: [],
+        ...overrides,
+      },
+    ],
+  };
+}
+
 function makeLeg1Update(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: "12345#2026-12-18",
     trainNumber: "12345",
     startDate: "2026-12-18",
@@ -102,7 +141,7 @@ function makeLeg1Update(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdat
 
 function makeLeg2Update(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: "67890#2026-12-18",
     trainNumber: "67890",
     startDate: "2026-12-18",
@@ -247,16 +286,8 @@ describe("risk-engine handler", () => {
     let storedTrip = makeTrip({
       alertState: "AT_RISK",
       pushCount: 1,
-      verdict: {
-        updatedAt: "2026-12-18T20:50:00+05:30",
+      verdict: verdictAt("AT_RISK", {
         missProbability: 0.65,
-        arrivalRange: {
-          p10: "2026-12-18T22:45:00+05:30",
-          p50: "2026-12-18T23:00:00+05:30",
-          p90: "2026-12-18T23:20:00+05:30",
-        },
-        transferMinutes: { p10: 10, p50: 12, p90: 15 },
-        sourceLine: "Live, 2 min ago",
         reason: "First train delayed.",
         decideBy: "2026-12-18T22:10:00+05:30",
         alternatives: [
@@ -265,9 +296,10 @@ describe("risk-engine handler", () => {
             departure: "2026-12-18T23:20:00+05:30",
             makeProbability: 0.85,
             expectedArrival: "2026-12-19T02:30:00+05:30",
+            keepsNextConnection: null,
           },
         ],
-      },
+      }),
     });
     const publishedEvents: ConnectionRiskChanged[] = [];
     const sentAlerts: unknown[] = [];
@@ -331,7 +363,7 @@ describe("risk-engine handler", () => {
   });
 
   it("never publishes or pushes when writeVerdict fails conditional check on concurrent retry", async () => {
-    const storedTrip = makeTrip({ alertState: "WATCH", pushCount: 1 });
+    const storedTrip = makeTrip({ alertState: "WATCH", pushCount: 1, verdict: verdictAt("WATCH") });
     const publishEvent = vi.fn(async () => {});
     const sendAlert = vi.fn(async () => "msg-x");
 
@@ -442,20 +474,7 @@ describe("risk-engine resilience", () => {
 
   it("never lets a late retry of an older event replace a newer verdict", async () => {
     const newer = makeTrip({ tripId: "a", alertState: "WATCH", pushCount: 0 });
-    newer.verdict = {
-      updatedAt: "2026-12-18T21:05:00+05:30",
-      missProbability: 0.3,
-      arrivalRange: {
-        p10: "2026-12-18T22:00:00+05:30",
-        p50: "2026-12-18T22:10:00+05:30",
-        p90: "2026-12-18T22:20:00+05:30",
-      },
-      transferMinutes: { p10: 10, p50: 12, p90: 15 },
-      sourceLine: "Live, just now",
-      reason: "r",
-      decideBy: null,
-      alternatives: [],
-    };
+    newer.verdict = verdictAt("WATCH", {}, "2026-12-18T21:05:00+05:30");
     const { deps, written } = depsFor({ a: newer });
 
     const result = await processIngestEvent(
@@ -467,7 +486,9 @@ describe("risk-engine resilience", () => {
   });
 
   it("escalates on leg 1's fresh report even when leg 2's event of the same round came first", async () => {
-    const trips = { a: makeTrip({ tripId: "a", alertState: "WATCH", pushCount: 0 }) };
+    const trips = {
+      a: makeTrip({ tripId: "a", alertState: "WATCH", pushCount: 0, verdict: verdictAt("WATCH") }),
+    };
     const leg1 = makeLeg1Update({ delayMinutes: 75 });
     const { deps } = depsFor(trips);
     deps.trainRuns.getState = async (runId) => ({

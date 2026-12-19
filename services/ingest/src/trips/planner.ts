@@ -5,7 +5,7 @@
  * its source station. A train that left yesterday evening and reaches the boarding station after
  * midnight is yesterday's run, so the start date is worked out from the station's day number.
  */
-import type { CreateTripLeg, Reference } from "@fogmode/contracts";
+import type { ConnectionReference, CreateTripLeg, Reference } from "@fogmode/contracts";
 import { addDays, istDate, parseIso, toIstIso } from "../lib/clock";
 import { logger } from "../lib/observability";
 import type { JsonObject, RailRadarClient } from "../railradar/client";
@@ -21,14 +21,14 @@ import {
 } from "../railradar/mappers";
 import { callWithRetry, type RetryOptions } from "../resilience/retry";
 import { runIdFor } from "../storage/train-runs";
-import { ApiError, legError } from "./errors";
+import { ApiError, legError, ordinal } from "./errors";
 
 const MAX_CONNECTION_HOURS = 24;
 const MIN_ALTERNATIVES = 3;
 const MAX_ALTERNATIVES = 6;
 
 export interface ResolvedLeg {
-  index: 0 | 1;
+  index: number;
   request: CreateTripLeg;
   trainNumber: string;
   startDate: string;
@@ -41,6 +41,22 @@ export interface ResolvedLeg {
   to: RouteEntry;
 }
 
+/** A change of trains between resolved legs: legs[index] arrives, legs[index + 1] departs. */
+export interface ResolvedChange {
+  index: number;
+  station: string;
+  arriving: ResolvedLeg;
+  departing: ResolvedLeg;
+}
+
+/** The changes of trains along the legs, in travel order, as connectionsOf walks a trip. */
+export function changesOf(legs: readonly ResolvedLeg[]): ResolvedChange[] {
+  return legs.flatMap((arriving, index) => {
+    const departing = legs[index + 1];
+    return departing ? [{ index, station: arriving.request.toStation, arriving, departing }] : [];
+  });
+}
+
 const haltAt = (snapshot: LiveSnapshot, station: string, afterSequence = 0) =>
   snapshot.route.find((s) => s.isHalt && s.code === station && s.sequence > afterSequence);
 
@@ -48,7 +64,7 @@ const haltAt = (snapshot: LiveSnapshot, station: string, afterSequence = 0) =>
 export async function resolveLeg(
   client: RailRadarClient,
   request: CreateTripLeg,
-  index: 0 | 1,
+  index: number,
   retry?: RetryOptions,
 ): Promise<ResolvedLeg> {
   const field = `legs[${index}]`;
@@ -73,7 +89,7 @@ export async function resolveLeg(
     throw new ApiError(
       422,
       "STATION_NOT_ON_ROUTE",
-      `The ${index === 0 ? "first" : "second"} train doesn't stop at ${request.fromStation}.`,
+      `The ${ordinal(index)} train doesn't stop at ${request.fromStation}.`,
       `${field}.fromStation`,
     );
   }
@@ -86,7 +102,7 @@ export async function resolveLeg(
     throw new ApiError(
       422,
       "STATION_NOT_ON_ROUTE",
-      `The ${index === 0 ? "first" : "second"} train doesn't stop at ${request.toStation} after ${request.fromStation}.`,
+      `The ${ordinal(index)} train doesn't stop at ${request.toStation} after ${request.fromStation}.`,
       `${field}.toStation`,
     );
   }
@@ -106,16 +122,16 @@ export async function resolveLeg(
 export const arrivalAt = (stop: RouteEntry) => stop.scheduledArrival ?? stop.scheduledDeparture;
 export const departureAt = (stop: RouteEntry) => stop.scheduledDeparture ?? stop.scheduledArrival;
 
-/** Check the second train leaves after the first arrives. Returns both scheduled times. */
-export function checkConnection(leg1: ResolvedLeg, leg2: ResolvedLeg) {
-  const arrives = arrivalAt(leg1.to);
-  const departs = departureAt(leg2.from);
+/** Check legs[index + 1] leaves after legs[index] arrives, within a day. Returns both times. */
+export function checkConnection(arriving: ResolvedLeg, departing: ResolvedLeg, index: number) {
+  const arrives = arrivalAt(arriving.to);
+  const departs = departureAt(departing.from);
   if (!arrives || !departs) {
     throw new ApiError(
       422,
       "NO_TIMETABLE",
-      "We couldn't find the timetable at the change station.",
-      "changeStation",
+      `We couldn't find the timetable at ${arriving.request.toStation}.`,
+      arrives ? `legs[${index + 1}].fromStation` : `legs[${index}].toStation`,
     );
   }
   const gapHours = (Date.parse(departs) - Date.parse(arrives)) / 3_600_000;
@@ -123,88 +139,120 @@ export function checkConnection(leg1: ResolvedLeg, leg2: ResolvedLeg) {
     throw new ApiError(
       422,
       "CONNECTION_IMPOSSIBLE",
-      "The second train leaves before the first one arrives. Check the dates.",
-      "legs[1].travelDate",
+      `Train ${index + 2} leaves before train ${index + 1} arrives. Check the dates.`,
+      `legs[${index + 1}].travelDate`,
     );
   }
   if (gapHours > MAX_CONNECTION_HOURS) {
     throw new ApiError(
       422,
       "CONNECTION_TOO_LONG",
-      "The second train leaves more than a day after the first arrives. Check the dates.",
-      "legs[1].travelDate",
+      `Train ${index + 2} leaves more than a day after train ${index + 1} arrives. Check the dates.`,
+      `legs[${index + 1}].travelDate`,
     );
   }
   return { arrives, departs };
 }
 
-/** Reference data for the engine. Each part is optional: a failure leaves it empty, not the trip. */
+/**
+ * Reference data for the engine. Each part is optional: a failure leaves it empty, not the trip.
+ * Every call runs in parallel, and a call two legs need (the same train twice) runs once.
+ */
 export async function fetchReference(
   client: RailRadarClient,
-  legs: readonly [ResolvedLeg, ResolvedLeg],
-  changeStation: string,
+  legs: readonly ResolvedLeg[],
   now: Date,
   retry?: RetryOptions,
 ): Promise<Reference> {
-  const optional = async <T>(what: string, call: () => Promise<T>, fallback: T): Promise<T> => {
+  // Each distinct call once, with retries, however many legs or changes need its answer.
+  const calls = new Map<string, Promise<JsonObject>>();
+  const once = (key: string, call: () => Promise<JsonObject>) => {
+    let pending = calls.get(key);
+    if (!pending) {
+      pending = callWithRetry(call, retry);
+      calls.set(key, pending);
+    }
+    return pending;
+  };
+  const optional = async <T>(what: string, read: () => Promise<T>, fallback: T): Promise<T> => {
     try {
-      return await callWithRetry(call, retry);
+      return await read();
     } catch (error) {
       if (!(error instanceof RailRadarError)) throw error;
       logger.warn("Reference data unavailable", { what, code: error.code });
       return fallback;
     }
   };
-  const [leg1, leg2] = legs;
-  const departs = departureAt(leg2.from) as string;
 
-  const [profile1, profile2, coach1, coach2, alternatives] = await Promise.all([
+  const delayProfile = (leg: ResolvedLeg) =>
     optional(
       "delay profile",
-      async () => toDelayProfile(await client.getDelayProfile(leg1.trainNumber)),
+      async () =>
+        toDelayProfile(
+          await once(`delay ${leg.trainNumber}`, () => client.getDelayProfile(leg.trainNumber)),
+        ),
       [],
-    ),
-    optional(
-      "delay profile",
-      async () => toDelayProfile(await client.getDelayProfile(leg2.trainNumber)),
-      [],
-    ),
+    );
+  const coachAt = (leg: ResolvedLeg, station: string) =>
     optional(
       "coach position",
       async () =>
         toCoachPosition(
-          await client.getCoachPosition(leg1.trainNumber, changeStation),
-          leg1.request.coach ?? null,
+          await once(`coaches ${leg.trainNumber} ${station}`, () =>
+            client.getCoachPosition(leg.trainNumber, station),
+          ),
+          leg.request.coach ?? null,
         ),
       null,
-    ),
-    optional(
-      "coach position",
-      async () =>
-        toCoachPosition(
-          await client.getCoachPosition(leg2.trainNumber, changeStation),
-          leg2.request.coach ?? null,
-        ),
-      null,
-    ),
-    optional("alternatives", () => laterTrains(client, changeStation, leg2, departs), []),
+    );
+  const alternativesTo = async (station: string, onward: ResolvedLeg) => {
+    const planned = departureAt(onward.from);
+    const destination = onward.request.toStation;
+    const trainsBetween = (day: string) =>
+      once(`between ${station} ${destination} ${day}`, () =>
+        client.getTrainsBetween(station, destination, day),
+      );
+    return planned
+      ? optional("alternatives", () => laterTrains(trainsBetween, onward, planned), [])
+      : [];
+  };
+  const connection = async (change: ResolvedChange): Promise<ConnectionReference> => {
+    const { station, arriving, departing } = change;
+    const [arrivingCoach, departingCoach, alternatives] = await Promise.all([
+      coachAt(arriving, station),
+      coachAt(departing, station),
+      alternativesTo(station, departing),
+    ]);
+    return {
+      station,
+      arriving: arrivingCoach,
+      departing: departingCoach,
+      alternatives,
+      // RailRadar has no platform counts; the engine falls back to its station-size default.
+      platformCount: null,
+    };
+  };
+
+  const [profiles, connections] = await Promise.all([
+    Promise.all(legs.map(delayProfile)),
+    Promise.all(changesOf(legs).map(connection)),
   ]);
-
+  const [first, ...rest] = connections;
+  if (!first) throw new Error("A trip needs at least two legs");
   return {
     fetchedAt: toIstIso(now),
-    delayProfiles: { [leg1.runId]: profile1, [leg2.runId]: profile2 },
-    coachPositions: { [leg1.runId]: coach1, [leg2.runId]: coach2 },
-    alternatives,
-    // RailRadar has no platform counts; the engine falls back to its station-size default.
-    stationPlatformCount: null,
+    delayProfiles: Object.fromEntries(legs.map((leg, i) => [leg.runId, profiles[i] ?? []])),
+    connections: [first, ...rest],
   };
 }
 
-/** Direct trains to the destination that leave after the planned second train, within a day. */
+/**
+ * Direct trains from the change station to where the onward leg ends, leaving after the planned
+ * onward train and within a day of it: what to take if the connection is missed.
+ */
 async function laterTrains(
-  client: RailRadarClient,
-  changeStation: string,
-  leg2: ResolvedLeg,
+  trainsBetween: (day: string) => Promise<JsonObject>,
+  onward: ResolvedLeg,
   plannedDeparture: string,
 ): Promise<ScheduledTrain[]> {
   const planned = parseIso(plannedDeparture).getTime();
@@ -213,16 +261,12 @@ async function laterTrains(
     trains.filter((train) => {
       const departs = Date.parse(train.scheduledDeparture);
       return (
-        train.trainNumber !== leg2.trainNumber &&
+        train.trainNumber !== onward.trainNumber &&
         departs > planned &&
         departs <= planned + 86_400_000
       );
     });
-  const fetchDay = async (day: string) =>
-    toScheduledTrains(
-      await client.getTrainsBetween(changeStation, leg2.request.toStation, day),
-      day,
-    );
+  const fetchDay = async (day: string) => toScheduledTrains(await trainsBetween(day), day);
 
   let trains = later(await fetchDay(date));
   if (trains.length < MIN_ALTERNATIVES)

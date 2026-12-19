@@ -19,6 +19,8 @@ for (const folder of ["events", "data"]) {
       cwd: dir,
       additionalProperties: false,
       strictIndexSignatures: true,
+      // Plain arrays, not tuple unions, for bounded arrays such as legs (2 to 4).
+      maxItems: -1,
       bannerComment: `/* Generated from contracts/${folder}/${file} by \`npm run generate\`. Do not edit. */`,
       style: { printWidth: 100, singleQuote: false, semi: true },
     });

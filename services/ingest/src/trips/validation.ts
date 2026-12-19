@@ -2,15 +2,18 @@
  * Check request bodies of the trips API (contracts/api/trips.openapi.yaml) before any work is
  * done. Each failure names the field, so the form can show the message next to it.
  */
-import type {
-  CreateTripLeg,
-  CreateTripRequest,
-  LocationFix,
-  PersonFactor,
+import {
+  type CreateTripLeg,
+  type CreateTripRequest,
+  type LocationFix,
+  MAX_LEGS,
+  MIN_LEGS,
+  type PersonFactor,
 } from "@fogmode/contracts";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { isDate, parseIso } from "../lib/clock";
-import { ApiError } from "./errors";
+import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LENGTH, MAX_SEARCH_LIMIT } from "../stations/catalog";
+import { ApiError, ordinal } from "./errors";
 
 const TRAIN_NUMBER = /^[0-9A-Za-z _/-]{1,20}$/;
 const STATION_CODE = /^[A-Z0-9]{1,10}$/;
@@ -66,16 +69,32 @@ export function parseJsonBody(event: APIGatewayProxyEventV2): unknown {
   }
 }
 
+/** The query of GET /stations?q=&limit=. */
+export function parseStationQuery(event: APIGatewayProxyEventV2): { q: string; limit: number } {
+  const params = event.queryStringParameters ?? {};
+  const q = (params.q ?? "").trim();
+  if (!q) throw invalid("q", "Type part of a station's name or code");
+  if (q.length > MAX_SEARCH_LENGTH) {
+    throw invalid("q", `Keep the search under ${MAX_SEARCH_LENGTH} characters`);
+  }
+  if (params.limit === undefined) return { q, limit: DEFAULT_SEARCH_LIMIT };
+  const limit = /^\d{1,3}$/.test(params.limit) ? Number(params.limit) : 0;
+  if (limit < 1 || limit > MAX_SEARCH_LIMIT) {
+    throw invalid("limit", `Ask for 1 to ${MAX_SEARCH_LIMIT} stations`);
+  }
+  return { q, limit };
+}
+
 export function tripIdOf(event: APIGatewayProxyEventV2): string {
   const tripId = event.pathParameters?.tripId ?? "";
   if (!TRIP_ID.test(tripId)) throw new ApiError(404, "TRIP_NOT_FOUND", "No such trip");
   return tripId;
 }
 
-function parseLeg(value: unknown, index: 0 | 1): CreateTripLeg {
+function parseLeg(value: unknown, index: number): CreateTripLeg {
   const field = `legs[${index}]`;
   const leg = fields(value, field);
-  const which = index === 0 ? "first train" : "second train";
+  const which = `${ordinal(index)} train`;
 
   const trainNumber = text(leg.trainNumber, `${field}.trainNumber`, `${which}'s number`);
   if (!TRAIN_NUMBER.test(trainNumber)) {
@@ -102,26 +121,45 @@ function parseLeg(value: unknown, index: 0 | 1): CreateTripLeg {
   };
 }
 
+/**
+ * The trains must form one journey: each starts where the one before it ends, and no station
+ * comes up twice, so every change of trains is at a different station.
+ */
+function checkChain(legs: readonly CreateTripLeg[]): void {
+  const passed = new Set<string>();
+  legs.forEach((leg, index) => {
+    const previous = legs[index - 1];
+    if (previous && leg.fromStation !== previous.toStation) {
+      throw invalid(
+        `legs[${index}].fromStation`,
+        `The ${ordinal(index)} train must start where the ${ordinal(index - 1)} train ends`,
+      );
+    }
+    if (leg.toStation === leg.fromStation) {
+      throw invalid(
+        `legs[${index}].toStation`,
+        `The ${ordinal(index)} train must end somewhere other than where it starts`,
+      );
+    }
+    passed.add(leg.fromStation);
+    if (passed.has(leg.toStation)) {
+      throw invalid(`legs[${index}].toStation`, `Your journey passes ${leg.toStation} twice`);
+    }
+  });
+}
+
 export function parseCreateTripRequest(body: unknown): CreateTripRequest {
   const request = fields(body, "body");
-  if (!Array.isArray(request.legs) || request.legs.length !== 2) {
-    throw invalid("legs", "Enter both trains");
+  if (
+    !Array.isArray(request.legs) ||
+    request.legs.length < MIN_LEGS ||
+    request.legs.length > MAX_LEGS
+  ) {
+    throw invalid("legs", "Enter two to four trains");
   }
-  const legs: [CreateTripLeg, CreateTripLeg] = [
-    parseLeg(request.legs[0], 0),
-    parseLeg(request.legs[1], 1),
-  ];
-  const changeStation = stationCode(request.changeStation, "changeStation", "change station");
-
-  if (legs[0].toStation !== changeStation) {
-    throw invalid("legs[0].toStation", "The first train must end where you change trains");
-  }
-  if (legs[1].fromStation !== changeStation) {
-    throw invalid("legs[1].fromStation", "The second train must start where you change trains");
-  }
-  if (legs[0].fromStation === changeStation || legs[1].toStation === changeStation) {
-    throw invalid("changeStation", "The change station must be between your start and destination");
-  }
+  // Older clients also send changeStation. The legs already say where each change is.
+  const legs = request.legs.map((leg: unknown, index) => parseLeg(leg, index));
+  checkChain(legs);
 
   const personFactor = request.personFactor as PersonFactor;
   if (!PERSON_FACTORS.includes(personFactor)) {
@@ -138,7 +176,7 @@ export function parseCreateTripRequest(body: unknown): CreateTripRequest {
     throw invalid("contact.telegramChatId", "A Telegram chat ID is a number");
   }
 
-  return { legs, changeStation, personFactor, contact: { email, telegramChatId } };
+  return { legs, personFactor, contact: { email, telegramChatId } };
 }
 
 export function parseLocationFix(body: unknown): LocationFix {

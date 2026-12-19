@@ -11,7 +11,7 @@ import {
   type TrainRunUpdated,
 } from "@fogmode/contracts";
 import { classifySource } from "../events/freshness";
-import { parseIso, toIstIso } from "../lib/clock";
+import { parseIso, toIstIso, toIstIsoOrNull } from "../lib/clock";
 import { haltingStops, type LastStation, type LiveSnapshot } from "../railradar/mappers";
 
 export interface RunError {
@@ -34,8 +34,12 @@ export interface RunState {
   /** "ACTIVE" while the poller should poll the run. Absent otherwise (sparse due-polls index). */
   pollStatus?: "ACTIVE";
   nextPollAt?: string;
-  /** When the run matters most: leg 1's arrival or leg 2's departure at the change station. */
-  focusAt: string | null;
+  /**
+   * When the run matters most, sorted: each time it reaches or leaves a station where a watching
+   * trip changes trains. A train in the middle of a journey matters at both ends, and one run can
+   * serve several trips. Polling stops once all are decided (runs/schedule.ts).
+   */
+  focusTimes: string[];
   /** RailRadar's lastUpdatedAt for the last good data. */
   observedAt: string | null;
   delayMinutes: number | null;
@@ -54,6 +58,24 @@ export interface RunState {
   expiresAt: number;
 }
 
+/** Most focus times a run keeps. Each trip adds one or two, so only a busy train gets near. */
+export const MAX_FOCUS_TIMES = 24;
+
+/**
+ * Focus times from several trips as one list: sorted, each moment once, at most MAX_FOCUS_TIMES.
+ * Past the cap the earliest go: they are the likeliest to be decided already, and the latest must
+ * stay so polling never stops before the last connection is decided.
+ */
+export function mergeFocusTimes(...lists: readonly (readonly string[])[]): string[] {
+  const unique = new Set<string>();
+  for (const focus of lists.flat()) {
+    const normalised = toIstIsoOrNull(focus);
+    if (normalised) unique.add(normalised);
+  }
+  // One fixed offset, so text order is time order.
+  return [...unique].sort().slice(-MAX_FOCUS_TIMES);
+}
+
 export type PollOutcome =
   | { kind: "ok"; snapshot: LiveSnapshot }
   | { kind: "failed"; error: RunError; retryAfterSeconds?: number | null };
@@ -63,7 +85,7 @@ export function newRunState(trainNumber: string, startDate: string, expiresAt: n
     runId: `${trainNumber}#${startDate}`,
     trainNumber,
     startDate,
-    focusAt: null,
+    focusTimes: [],
     observedAt: null,
     delayMinutes: null,
     lastStation: null,
@@ -106,7 +128,7 @@ export function applyPoll(state: RunState, outcome: PollOutcome, now: Date): Run
   };
 }
 
-/** The fields a poll changes. Never pollStatus, focusAt or phoneFix: other writers own them. */
+/** The fields a poll changes. Never pollStatus, focusTimes or phoneFix: other writers own them. */
 export function pollFields(state: RunState): Partial<RunState> {
   return {
     observedAt: state.observedAt,
@@ -146,7 +168,7 @@ export function toTrainRunUpdated(state: RunState, now: Date): TrainRunUpdated {
     observedAt,
     delayMinutes: phone?.delayMinutes ?? state.delayMinutes,
     lastStation,
-    // Every halting stop, passed ones included: the engine needs the change station's actual
+    // Every halting stop, passed ones included: the engine needs each change station's actual
     // times to decide MADE or MISSED after both trains have moved on.
     stops: state.stops,
     exceptions: state.exceptions,

@@ -4,7 +4,13 @@
  * RailRadar is an outside service, so every field is read defensively: a missing or oddly typed
  * field becomes null rather than a crash. Times are normalised to IST ISO strings.
  */
-import type { Reference, RunException, Stop, TrainRunUpdated } from "@fogmode/contracts";
+import type {
+  ConnectionReference,
+  Reference,
+  RunException,
+  Stop,
+  TrainRunUpdated,
+} from "@fogmode/contracts";
 import { addDays, istAt, toIstIso, toIstIsoOrNull } from "../lib/clock";
 import type { RoutePoint } from "../location/snap";
 import { haversineKm } from "../location/snap";
@@ -12,9 +18,9 @@ import type { JsonObject } from "./client";
 import { RailRadarError } from "./errors";
 
 export type LastStation = NonNullable<TrainRunUpdated["lastStation"]>;
-export type CoachPosition = NonNullable<Reference["coachPositions"][string]>;
+export type CoachPosition = NonNullable<ConnectionReference["arriving"]>;
 export type DelayProfile = NonNullable<Reference["delayProfiles"][string]>;
-export type ScheduledTrain = Reference["alternatives"][number];
+export type ScheduledTrain = ConnectionReference["alternatives"][number];
 
 /** One station on a run's route, halting or not. */
 export interface RouteEntry extends Stop {

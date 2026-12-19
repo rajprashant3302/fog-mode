@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": ["schemaVersion", "tripId", "now"],
   "properties": {
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "const": 2 },
     "tripId": { "type": "string", "minLength": 1 },
     "now": { "type": "string", "format": "date-time" }
   }

@@ -231,11 +231,16 @@ data "aws_iam_policy_document" "trips_api" {
     resources = [var.train_runs_table_arn, "${var.train_runs_table_arn}/index/*"]
   }
 
-  # Records the responses fetched while creating a trip, and caches route shapes.
+  # Records the responses fetched while creating a trip, caches route shapes, and caches
+  # RailRadar's station list for GET /stations (refreshed weekly, never served whole).
   statement {
-    sid       = "RecordingsAndRoutes"
-    actions   = ["s3:GetObject", "s3:PutObject"]
-    resources = ["${var.recordings_bucket_arn}/raw/*", "${var.recordings_bucket_arn}/routes/*"]
+    sid     = "RecordingsRoutesAndStations"
+    actions = ["s3:GetObject", "s3:PutObject"]
+    resources = [
+      "${var.recordings_bucket_arn}/raw/*",
+      "${var.recordings_bucket_arn}/routes/*",
+      "${var.recordings_bucket_arn}/stations/*",
+    ]
   }
 
   # Without ListBucket, S3 answers a missing route with 403 instead of NoSuchKey.
@@ -250,7 +255,7 @@ module "trips_api" {
   source = "../lambda-function"
 
   function_name            = "${var.name_prefix}-trips-api"
-  description              = "Creates, reads and deletes trips; accepts phone location fixes."
+  description              = "Creates, reads and deletes trips; accepts phone location fixes; suggests stations."
   source_dir               = "${var.dist_dir}/trips-api"
   timeout                  = 29 # API Gateway gives up at 30 s; creating a trip makes ~10 RailRadar calls
   environment              = local.common_environment

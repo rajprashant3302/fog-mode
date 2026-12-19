@@ -5,6 +5,8 @@
 //   - Cache-Control comes from the object, as the deploy uploaded it: hashed /assets/ files are
 //     immutable, everything else is revalidated. ETag and If-None-Match give 304s.
 //   - Text is gzipped when the browser accepts it.
+//   - A trip's page (/trips/<id>) is reachable only through its link: search engines are told not
+//     to index or follow it, in case a passenger posts the link somewhere public.
 // Plain JavaScript on the Lambda runtime's own AWS SDK, so it needs no build step.
 
 import { gzipSync } from "node:zlib";
@@ -114,6 +116,7 @@ export async function serve(event, load) {
     "cache-control": file.cacheControl ?? "no-cache",
     vary: "accept-encoding",
   };
+  if ((event.rawPath ?? "").startsWith("/trips/")) headers["x-robots-tag"] = "noindex, nofollow";
 
   const requestHeaders = event.headers ?? {};
   let body = Buffer.from(file.body);

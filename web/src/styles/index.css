@@ -1,85 +1,1214 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
-/* Fog Mode's design tokens (light and dark). */
-:root {
-  --fm-ink: #17202a;
-  --fm-muted: #525d6b;
-  --fm-surface: #ffffff;
-  --fm-canvas: #f3f5f7;
-  --fm-line: #d5dbe1;
-  --fm-brand: #1f4e79;
+/* .dark is on <html> for the dark parts of the day (and on .scene-night sections). */
+@custom-variant dark (&:is(.dark *));
 
-  --fm-ok: #1e6b3a;
-  --fm-ok-soft: #dcefe2;
-  --fm-watch: #7a5a00;
-  --fm-watch-soft: #f6ecc9;
-  --fm-risk: #a33a00;
-  --fm-risk-soft: #f8dfcf;
-  --fm-missed: #8f1d1d;
-  --fm-missed-soft: #f4d4d4;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not(.light) {
-    --fm-ink: #ecf2f8;
-    --fm-muted: #9aa7b8;
-    --fm-surface: #151c24;
-    --fm-canvas: #0d1218;
-    --fm-line: #273241;
-    --fm-brand: #5aa2e6;
-
-    --fm-ok: #6ee09a;
-    --fm-ok-soft: #123320;
-    --fm-watch: #f2cb57;
-    --fm-watch-soft: #352a08;
-    --fm-risk: #ff9c66;
-    --fm-risk-soft: #3b1c0b;
-    --fm-missed: #f58a8a;
-    --fm-missed-soft: #3b1316;
+/* Where the home page pins its scenes: wide and tall enough, and motion allowed. */
+@custom-variant pinnable {
+  @media (min-width: 1000px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
+    @slot;
   }
 }
 
-:root.dark {
-  --fm-ink: #ecf2f8;
-  --fm-muted: #9aa7b8;
-  --fm-surface: #151c24;
-  --fm-canvas: #0d1218;
-  --fm-line: #273241;
-  --fm-brand: #5aa2e6;
+/*
+ * The page dresses for the time of day (src/lib/daypart.ts): <html data-daypart="..."> picks one
+ * of eight palettes below, and .dark is on for the dark ones so shadcn's dark: variants follow.
+ * Night is the default, and .scene-night brings it back inside a section, such as the example
+ * night, that is always at night.
+ */
 
-  --fm-ok: #6ee09a;
-  --fm-ok-soft: #123320;
-  --fm-watch: #f2cb57;
-  --fm-watch-soft: #352a08;
-  --fm-risk: #ff9c66;
-  --fm-risk-soft: #3b1c0b;
-  --fm-missed: #f58a8a;
-  --fm-missed-soft: #3b1316;
+/* Registered, so a change of part cross-fades instead of jumping. */
+@property --background {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #08101c;
+}
+@property --foreground {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #e9f0f7;
+}
+@property --card {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0f1a2a;
+}
+@property --popover {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0f1a2a;
+}
+@property --primary {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f4b740;
+}
+@property --secondary {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #13233a;
+}
+@property --muted {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #13233a;
+}
+@property --muted-foreground {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #9fb0c5;
+}
+@property --accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1a2c46;
+}
+@property --border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1f2e45;
+}
+@property --input {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1f2e45;
+}
+@property --night {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0a1322;
+}
+@property --night-deep {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #050a13;
+}
+@property --night-haze {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #12213a;
+}
+@property --sky-1 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #050a13;
+}
+@property --sky-2 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0a1424;
+}
+@property --sky-3 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #12213a;
+}
+@property --sky-4 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0a1220;
+}
+@property --horizon-glow {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #2b4a7a59;
+}
+@property --hill-far {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #132136;
+}
+@property --hill-far-edge {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #2f4463;
+}
+@property --city {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0e1a2d;
+}
+@property --viaduct {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0d1828;
+}
+@property --hill-near {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0c1626;
+}
+@property --pine {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #09121f;
+}
+@property --mast {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #16243a;
+}
+@property --sleeper {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1e2d45;
+}
+@property --rail {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #6a80a1;
+}
+@property --coach {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #182740;
+}
+@property --loco {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1d2d48;
+}
+@property --coach-window {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ffd27a;
+}
+@property --window-lit {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ffd27a;
+}
+@property --scene-ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #eef3f9;
+}
+@property --scene-ink-soft {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c5d1df;
+}
+@property --sun-core {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #fff6dd;
+}
+@property --sun-halo {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f4b740;
+}
+@property --stars {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+@property --sun-up {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --moon-up {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+@property --clouds {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --birds {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --kites {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --windows {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+@property --lamp {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+@property --fog-strength {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0.9;
+}
+@property --snow-strength {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+@property --board-light {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0.55;
+}
+
+:root,
+.scene-night {
+  color-scheme: dark;
+  --background: #08101c;
+  --foreground: #e9f0f7;
+  --card: #0f1a2a;
+  --card-foreground: #e9f0f7;
+  --popover: #0f1a2a;
+  --popover-foreground: #e9f0f7;
+  --primary: #f4b740;
+  --primary-foreground: #1b1305;
+  --secondary: #13233a;
+  --secondary-foreground: #e9f0f7;
+  --muted: #13233a;
+  --muted-foreground: #9fb0c5;
+  --accent: #1a2c46;
+  --accent-foreground: #e9f0f7;
+  --destructive: #ff7b5c;
+  --border: #1f2e45;
+  --input: #1f2e45;
+  --ring: #f4b740;
+
+  --chart-1: #f4b740;
+  --chart-2: #7cc4f2;
+  --chart-3: #d9c27a;
+  --chart-4: #ff7b5c;
+  --chart-5: #9fb0c5;
+
+  /* Alert states: the strong colour for text and lines, the soft one (about 14%) for fills. */
+  --ok: #7cc4f2;
+  --ok-soft: #7cc4f224;
+  --watch: #d9c27a;
+  --watch-soft: #d9c27a24;
+  --risk: #f4b740;
+  --risk-soft: #f4b74024;
+  --missed: #ff7b5c;
+  --missed-soft: #ff7b5c24;
+
+  /* Bands and art behind sections; light parts make them a tint of the page. */
+  --night-deep: #050a13;
+  --night: #0a1322;
+  --night-haze: #12213a;
+  --snow: #c9d6e6;
+  --headlamp-glow: #f4b74040;
+
+  /* The hero's landscape (see HeroSection). Sky stops from the top down to below the horizon. */
+  --sky-1: #050a13;
+  --sky-2: #0a1424;
+  --sky-3: #12213a;
+  --sky-4: #0a1220;
+  --horizon-glow: #2b4a7a59;
+  --sun-core: #fff6dd;
+  --sun-halo: #f4b740;
+  --moon: #e6edf5;
+  --hill-far: #132136;
+  --hill-far-edge: #2f4463;
+  --city: #0e1a2d;
+  --viaduct: #0d1828;
+  --hill-near: #0c1626;
+  --pine: #09121f;
+  --pine-edge: #24364f;
+  --mast: #16243a;
+  --sleeper: #1e2d45;
+  --rail: #6a80a1;
+  --coach: #182740;
+  --coach-stripe: #2a3d5c;
+  --coach-window: #ffd27a;
+  --loco: #1d2d48;
+  --window-lit: #ffd27a;
+  --scene-ink: #eef3f9;
+  --scene-ink-soft: #c5d1df;
+  --scene-glow: rgb(180 205 235 / 0.25);
+  --whiteout: #c9d5e3;
+  /* How much of each shows, 0 to 1. */
+  --stars: 1;
+  --sun-up: 0;
+  --moon-up: 1;
+  --clouds: 0;
+  --birds: 0;
+  --kites: 0;
+  --windows: 1;
+  --lamp: 1;
+  --fog-strength: 0.9;
+  --snow-strength: 1;
+  --board-light: 0.55;
+  /* Space-separated RGB, for rgb(var(--fog-rgb) / alpha). */
+  --fog-rgb: 206 219 235;
+  --cloud-rgb: 180 195 215;
+  --snow-rgb: 255 255 255;
+}
+
+:root {
+  --radius: 0.75rem;
+  --header-h: 4rem;
+}
+
+/* Only once the page is up (data-sky-ready), so the first paint never fades in from night. */
+:root[data-sky-ready] {
+  transition-property:
+    --background,
+    --foreground,
+    --card,
+    --popover,
+    --primary,
+    --secondary,
+    --muted,
+    --muted-foreground,
+    --accent,
+    --border,
+    --input,
+    --night,
+    --night-deep,
+    --night-haze,
+    --sky-1,
+    --sky-2,
+    --sky-3,
+    --sky-4,
+    --horizon-glow,
+    --hill-far,
+    --hill-far-edge,
+    --city,
+    --viaduct,
+    --hill-near,
+    --pine,
+    --mast,
+    --sleeper,
+    --rail,
+    --coach,
+    --loco,
+    --coach-window,
+    --window-lit,
+    --scene-ink,
+    --scene-ink-soft,
+    --sun-core,
+    --sun-halo,
+    --stars,
+    --sun-up,
+    --moon-up,
+    --clouds,
+    --birds,
+    --kites,
+    --windows,
+    --lamp,
+    --fog-strength,
+    --snow-strength,
+    --board-light;
+  transition-duration: 1.6s;
+  transition-timing-function: ease-in-out;
+}
+
+:root[data-daypart="dawn"] {
+  color-scheme: dark;
+  --background: #131a33;
+  --foreground: #eef1fb;
+  --card: #1b2444;
+  --card-foreground: #eef1fb;
+  --popover: #1b2444;
+  --popover-foreground: #eef1fb;
+  --primary: #ff9f8a;
+  --primary-foreground: #2a0e08;
+  --secondary: #222c50;
+  --secondary-foreground: #eef1fb;
+  --muted: #222c50;
+  --muted-foreground: #adb5d7;
+  --accent: #283363;
+  --accent-foreground: #eef1fb;
+  --destructive: #ff7b6b;
+  --border: #2f3a64;
+  --input: #2f3a64;
+  --ring: #ff9f8a;
+  --ok: #8fcdf7;
+  --ok-soft: #8fcdf724;
+  --watch: #e8cd84;
+  --watch-soft: #e8cd8424;
+  --risk: #f6b955;
+  --risk-soft: #f6b95524;
+  --missed: #ff7b6b;
+  --missed-soft: #ff7b6b24;
+  --chart-1: #f6b955;
+  --chart-2: #8fcdf7;
+  --chart-3: #e8cd84;
+  --chart-4: #ff7b6b;
+  --night-deep: #0e1428;
+  --night: #161e3b;
+  --night-haze: #222c52;
+  --snow: #dfe3f5;
+  --headlamp-glow: #ff9f8a40;
+  --sky-1: #1c2552;
+  --sky-2: #4b5190;
+  --sky-3: #e5a3a3;
+  --sky-4: #262c52;
+  --horizon-glow: #ffb39a80;
+  --sun-core: #fff0d6;
+  --sun-halo: #ffb08a;
+  --moon: #e9ecf8;
+  --hill-far: #3a3f72;
+  --hill-far-edge: #6a6aa0;
+  --city: #2c3263;
+  --viaduct: #262c58;
+  --hill-near: #1d2347;
+  --pine: #161b3a;
+  --pine-edge: #3f4778;
+  --mast: #2a3160;
+  --sleeper: #333b6a;
+  --rail: #9aa0cf;
+  --coach: #34396e;
+  --coach-stripe: #5a5f99;
+  --coach-window: #ffd9a0;
+  --loco: #3b4078;
+  --window-lit: #ffd9a0;
+  --scene-ink: #f3f4ff;
+  --scene-ink-soft: #d5d9f0;
+  --scene-glow: rgb(255 179 154 / 0.28);
+  --whiteout: #e8dde8;
+  --stars: 0.35;
+  --sun-up: 1;
+  --moon-up: 0.35;
+  --clouds: 0.4;
+  --birds: 0.9;
+  --windows: 0.6;
+  --lamp: 0.75;
+  --fog-strength: 1.1;
+  --snow-strength: 0.7;
+  --board-light: 0.7;
+  --fog-rgb: 236 226 240;
+  --cloud-rgb: 255 200 205;
+  --snow-rgb: 245 240 255;
+}
+
+:root[data-daypart="morning"] {
+  color-scheme: light;
+  --background: #eef3f7;
+  --foreground: #13212f;
+  --card: #ffffff;
+  --card-foreground: #13212f;
+  --popover: #ffffff;
+  --popover-foreground: #13212f;
+  --primary: #b45309;
+  --primary-foreground: #ffffff;
+  --secondary: #e2eaf1;
+  --secondary-foreground: #13212f;
+  --muted: #e2eaf1;
+  --muted-foreground: #4d5e70;
+  --accent: #dbe6ef;
+  --accent-foreground: #13212f;
+  --destructive: #b91c1c;
+  --border: #cdd9e4;
+  --input: #c2cfdb;
+  --ring: #d97706;
+  --ok: #0369a1;
+  --ok-soft: #0369a11f;
+  --watch: #855f00;
+  --watch-soft: #855f001f;
+  --risk: #b45309;
+  --risk-soft: #b453091f;
+  --missed: #b91c1c;
+  --missed-soft: #b91c1c1f;
+  --chart-1: #b45309;
+  --chart-2: #0369a1;
+  --chart-3: #855f00;
+  --chart-4: #b91c1c;
+  --night-deep: #dde7ef;
+  --night: #e3ebf2;
+  --night-haze: #d3dfe9;
+  --snow: #4f6377;
+  --headlamp-glow: #d9770633;
+  --sky-1: #a7c8e6;
+  --sky-2: #cfe2f0;
+  --sky-3: #f5ece0;
+  --sky-4: #dbe5ec;
+  --horizon-glow: #ffe2b380;
+  --sun-core: #fffaf0;
+  --sun-halo: #ffd38a;
+  --moon: #ffffff;
+  --hill-far: #9bb2c6;
+  --hill-far-edge: #b9cad9;
+  --city: #a9bccc;
+  --viaduct: #8fa4b8;
+  --hill-near: #7c9a86;
+  --pine: #4f6f5c;
+  --pine-edge: #6d8b77;
+  --mast: #a9bccd;
+  --sleeper: #7f8f9c;
+  --rail: #4a5a69;
+  --coach: #b23a2a;
+  --coach-stripe: #f1c35a;
+  --coach-window: #d6e7f3;
+  --loco: #c4472f;
+  --window-lit: #fff1c4;
+  --scene-ink: #0f1d2c;
+  --scene-ink-soft: #2d3f52;
+  --scene-glow: rgb(var(--snow-rgb) / 0.55);
+  --whiteout: #f6f9fb;
+  --stars: 0;
+  --sun-up: 1;
+  --moon-up: 0;
+  --clouds: 0.9;
+  --birds: 1;
+  --kites: 0.25;
+  --windows: 0;
+  --lamp: 0.3;
+  --fog-strength: 0.85;
+  --snow-strength: 0.2;
+  --board-light: 1;
+  --fog-rgb: 255 255 255;
+  --cloud-rgb: 255 255 255;
+  --snow-rgb: 125 150 180;
+}
+
+:root[data-daypart="midday"] {
+  color-scheme: light;
+  --background: #f5f8fc;
+  --foreground: #0f1b2a;
+  --card: #ffffff;
+  --card-foreground: #0f1b2a;
+  --popover: #ffffff;
+  --popover-foreground: #0f1b2a;
+  --primary: #0e7490;
+  --primary-foreground: #ffffff;
+  --secondary: #e7eef6;
+  --secondary-foreground: #0f1b2a;
+  --muted: #e7eef6;
+  --muted-foreground: #4a5a6c;
+  --accent: #e1e9f3;
+  --accent-foreground: #0f1b2a;
+  --destructive: #b91c1c;
+  --border: #d3deea;
+  --input: #c8d4e1;
+  --ring: #0891b2;
+  --ok: #0369a1;
+  --ok-soft: #0369a11f;
+  --watch: #855f00;
+  --watch-soft: #855f001f;
+  --risk: #b45309;
+  --risk-soft: #b453091f;
+  --missed: #b91c1c;
+  --missed-soft: #b91c1c1f;
+  --chart-1: #b45309;
+  --chart-2: #0369a1;
+  --chart-3: #855f00;
+  --chart-4: #b91c1c;
+  --night-deep: #e4ecf5;
+  --night: #eaf0f7;
+  --night-haze: #d8e3ef;
+  --snow: #4a5d72;
+  --headlamp-glow: #0891b233;
+  --sky-1: #4f9fe0;
+  --sky-2: #93c8f0;
+  --sky-3: #e6f3fb;
+  --sky-4: #dbe6ee;
+  --horizon-glow: #ffffff80;
+  --sun-core: #ffffff;
+  --sun-halo: #fff3b0;
+  --moon: #ffffff;
+  --hill-far: #8fb0c9;
+  --hill-far-edge: #b4cbde;
+  --city: #9fb7cb;
+  --viaduct: #7f97ad;
+  --hill-near: #6f9a6a;
+  --pine: #3f6b45;
+  --pine-edge: #5e8a63;
+  --mast: #a3bbd0;
+  --sleeper: #7a8a98;
+  --rail: #415264;
+  --coach: #1f4e8c;
+  --coach-stripe: #f4d35e;
+  --coach-window: #d9ecf8;
+  --loco: #c8402a;
+  --window-lit: #ffffff;
+  --scene-ink: #0d1a28;
+  --scene-ink-soft: #243548;
+  --scene-glow: rgb(var(--snow-rgb) / 0.6);
+  --whiteout: #f7fafd;
+  --stars: 0;
+  --sun-up: 1;
+  --moon-up: 0;
+  --clouds: 0.8;
+  --birds: 0.5;
+  --kites: 0.7;
+  --windows: 0;
+  --lamp: 0.2;
+  --fog-strength: 0.35;
+  --snow-strength: 0;
+  --board-light: 1;
+  --fog-rgb: 255 255 255;
+  --cloud-rgb: 255 255 255;
+  --snow-rgb: 120 145 175;
+}
+
+:root[data-daypart="afternoon"] {
+  color-scheme: light;
+  --background: #faf5ec;
+  --foreground: #241a10;
+  --card: #fffdf8;
+  --card-foreground: #241a10;
+  --popover: #fffdf8;
+  --popover-foreground: #241a10;
+  --primary: #c2410c;
+  --primary-foreground: #ffffff;
+  --secondary: #f2e9da;
+  --secondary-foreground: #241a10;
+  --muted: #f2e9da;
+  --muted-foreground: #6a5844;
+  --accent: #ede2cf;
+  --accent-foreground: #241a10;
+  --destructive: #b91c1c;
+  --border: #e4d5bf;
+  --input: #d9c7ad;
+  --ring: #ea580c;
+  --ok: #0369a1;
+  --ok-soft: #0369a11f;
+  --watch: #855f00;
+  --watch-soft: #855f001f;
+  --risk: #b45309;
+  --risk-soft: #b453091f;
+  --missed: #b91c1c;
+  --missed-soft: #b91c1c1f;
+  --chart-1: #b45309;
+  --chart-2: #0369a1;
+  --chart-3: #855f00;
+  --chart-4: #b91c1c;
+  --night-deep: #efe5d4;
+  --night: #f3eadb;
+  --night-haze: #e7dac4;
+  --snow: #6b5a45;
+  --headlamp-glow: #ea580c33;
+  --sky-1: #6fa8d8;
+  --sky-2: #b5d5ec;
+  --sky-3: #f8e6c8;
+  --sky-4: #eadfcb;
+  --horizon-glow: #ffd59a80;
+  --sun-core: #fffbe8;
+  --sun-halo: #ffd27a;
+  --moon: #ffffff;
+  --hill-far: #a7b39a;
+  --hill-far-edge: #c5cdb6;
+  --city: #b4b8a8;
+  --viaduct: #9a8f7c;
+  --hill-near: #8f9a64;
+  --pine: #56683c;
+  --pine-edge: #75864f;
+  --mast: #bfb5a0;
+  --sleeper: #8d806c;
+  --rail: #5a4d3c;
+  --coach: #1f4e8c;
+  --coach-stripe: #f4d35e;
+  --coach-window: #e2eef6;
+  --loco: #c8402a;
+  --window-lit: #ffffff;
+  --scene-ink: #20160c;
+  --scene-ink-soft: #3f3020;
+  --scene-glow: rgb(255 250 235 / 0.6);
+  --whiteout: #fbf6ee;
+  --stars: 0;
+  --sun-up: 1;
+  --moon-up: 0;
+  --clouds: 0.7;
+  --birds: 0.35;
+  --kites: 1;
+  --windows: 0;
+  --lamp: 0.25;
+  --fog-strength: 0.4;
+  --snow-strength: 0;
+  --board-light: 1;
+  --fog-rgb: 255 248 236;
+  --cloud-rgb: 255 250 240;
+  --snow-rgb: 150 130 100;
+}
+
+:root[data-daypart="goldenHour"] {
+  color-scheme: light;
+  --background: #fdf0e4;
+  --foreground: #2b160d;
+  --card: #fff8f1;
+  --card-foreground: #2b160d;
+  --popover: #fff8f1;
+  --popover-foreground: #2b160d;
+  --primary: #be185d;
+  --primary-foreground: #ffffff;
+  --secondary: #f8e3d1;
+  --secondary-foreground: #2b160d;
+  --muted: #f8e3d1;
+  --muted-foreground: #7a5140;
+  --accent: #f4dac5;
+  --accent-foreground: #2b160d;
+  --destructive: #b91c1c;
+  --border: #eed0b8;
+  --input: #e4c0a3;
+  --ring: #db2777;
+  --ok: #0369a1;
+  --ok-soft: #0369a11f;
+  --watch: #855f00;
+  --watch-soft: #855f001f;
+  --risk: #b45309;
+  --risk-soft: #b453091f;
+  --missed: #b91c1c;
+  --missed-soft: #b91c1c1f;
+  --chart-1: #b45309;
+  --chart-2: #0369a1;
+  --chart-3: #855f00;
+  --chart-4: #b91c1c;
+  --night-deep: #f6e0cc;
+  --night: #f9e7d6;
+  --night-haze: #f0d3ba;
+  --snow: #7a5140;
+  --headlamp-glow: #db277733;
+  --sky-1: #8ea6d3;
+  --sky-2: #f0ae86;
+  --sky-3: #ffd27c;
+  --sky-4: #f2d4b4;
+  --horizon-glow: #ff9d4d99;
+  --sun-core: #fff0c2;
+  --sun-halo: #ff8c3a;
+  --moon: #fff7ef;
+  --hill-far: #b07a86;
+  --hill-far-edge: #d29a95;
+  --city: #9c6a78;
+  --viaduct: #7d4d5e;
+  --hill-near: #5c3a49;
+  --pine: #43283a;
+  --pine-edge: #6e4658;
+  --mast: #c79a9d;
+  --sleeper: #7a5260;
+  --rail: #3e2530;
+  --coach: #8c2f39;
+  --coach-stripe: #f3c25e;
+  --coach-window: #ffe0a8;
+  --loco: #a63a2e;
+  --window-lit: #ffe0a8;
+  --scene-ink: #2a140b;
+  --scene-ink-soft: #4a2a1c;
+  --scene-glow: rgb(255 236 210 / 0.5);
+  --whiteout: #fdeee0;
+  --stars: 0;
+  --sun-up: 1;
+  --moon-up: 0.15;
+  --clouds: 0.6;
+  --birds: 0.9;
+  --kites: 0.6;
+  --windows: 0.35;
+  --lamp: 0.55;
+  --fog-strength: 0.55;
+  --snow-strength: 0;
+  --board-light: 0.95;
+  --fog-rgb: 255 226 200;
+  --cloud-rgb: 255 205 170;
+  --snow-rgb: 160 110 90;
+}
+
+:root[data-daypart="dusk"] {
+  color-scheme: dark;
+  --background: #120f24;
+  --foreground: #efeaf8;
+  --card: #1b1733;
+  --card-foreground: #efeaf8;
+  --popover: #1b1733;
+  --popover-foreground: #efeaf8;
+  --primary: #ff9e5e;
+  --primary-foreground: #2a1204;
+  --secondary: #241e40;
+  --secondary-foreground: #efeaf8;
+  --muted: #241e40;
+  --muted-foreground: #aca5c7;
+  --accent: #2b2450;
+  --accent-foreground: #efeaf8;
+  --destructive: #ff7b7b;
+  --border: #342b56;
+  --input: #342b56;
+  --ring: #ff9e5e;
+  --ok: #8cc8f5;
+  --ok-soft: #8cc8f524;
+  --watch: #e3c77d;
+  --watch-soft: #e3c77d24;
+  --risk: #f4b740;
+  --risk-soft: #f4b74024;
+  --missed: #ff7b7b;
+  --missed-soft: #ff7b7b24;
+  --chart-1: #f4b740;
+  --chart-2: #8cc8f5;
+  --chart-3: #e3c77d;
+  --chart-4: #ff7b7b;
+  --night-deep: #0c0a1a;
+  --night: #15112b;
+  --night-haze: #221b40;
+  --snow: #d7cfe9;
+  --headlamp-glow: #ff9e5e40;
+  --sky-1: #120c2a;
+  --sky-2: #2d1f5a;
+  --sky-3: #a24f78;
+  --sky-4: #1a1430;
+  --horizon-glow: #ff8a5c66;
+  --sun-core: #ffd9a8;
+  --sun-halo: #ff8a5c;
+  --moon: #efe6f5;
+  --hill-far: #2a2049;
+  --hill-far-edge: #4d3d78;
+  --city: #1f1838;
+  --viaduct: #1b1533;
+  --hill-near: #15112a;
+  --pine: #100c21;
+  --pine-edge: #3a2f5e;
+  --mast: #251d42;
+  --sleeper: #2c2450;
+  --rail: #8f83b8;
+  --coach: #2a2147;
+  --coach-stripe: #4a3b72;
+  --coach-window: #ffc98a;
+  --loco: #2f2650;
+  --window-lit: #ffc98a;
+  --scene-ink: #f4efff;
+  --scene-ink-soft: #d6cdea;
+  --scene-glow: rgb(255 158 94 / 0.25);
+  --whiteout: #d9cfe8;
+  --stars: 0.55;
+  --moon-up: 0.9;
+  --clouds: 0.25;
+  --windows: 0.9;
+  --lamp: 0.9;
+  --fog-strength: 0.8;
+  --snow-strength: 0.8;
+  --board-light: 0.7;
+  --fog-rgb: 214 198 236;
+  --cloud-rgb: 230 170 190;
+  --snow-rgb: 240 232 255;
+}
+
+:root[data-daypart="lateNight"] {
+  color-scheme: dark;
+  --background: #05080f;
+  --foreground: #e3eaf3;
+  --card: #0b1220;
+  --card-foreground: #e3eaf3;
+  --popover: #0b1220;
+  --popover-foreground: #e3eaf3;
+  --primary: #f4b740;
+  --primary-foreground: #1b1305;
+  --secondary: #101a2c;
+  --secondary-foreground: #e3eaf3;
+  --muted: #101a2c;
+  --muted-foreground: #94a4b8;
+  --accent: #15223a;
+  --accent-foreground: #e3eaf3;
+  --destructive: #ff7b5c;
+  --border: #1a2639;
+  --input: #1a2639;
+  --ring: #f4b740;
+  --night-deep: #030610;
+  --night: #070d18;
+  --night-haze: #0e1a2e;
+  --sky-1: #020409;
+  --sky-2: #050a15;
+  --sky-3: #0c1729;
+  --sky-4: #060b15;
+  --horizon-glow: #1b2d5040;
+  --moon: #dfe7f2;
+  --hill-far: #0e1a2c;
+  --hill-far-edge: #24375a;
+  --city: #0a1424;
+  --viaduct: #0a1322;
+  --hill-near: #08111e;
+  --pine: #060c16;
+  --pine-edge: #1a2a44;
+  --mast: #111d30;
+  --sleeper: #17243a;
+  --rail: #5a7090;
+  --coach: #131f35;
+  --coach-stripe: #22324e;
+  --coach-window: #ffcb6b;
+  --loco: #172539;
+  --window-lit: #ffcb6b;
+  --scene-ink: #e8eef6;
+  --scene-ink-soft: #b8c5d6;
+  --windows: 0.55;
+  --fog-strength: 1;
+  --board-light: 0.45;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --header-h: 4.5rem;
+  }
 }
 
 @theme inline {
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Big Shoulders Variable", "Big Shoulders", "Arial Narrow", Impact, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  --color-ink: var(--fm-ink);
-  --color-muted: var(--fm-muted);
-  --color-surface: var(--fm-surface);
-  --color-canvas: var(--fm-canvas);
-  --color-line: var(--fm-line);
-  --color-brand: var(--fm-brand);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
 
-  /* Alert states: the strong colour for text, the soft one for backgrounds. */
-  --color-ok: var(--fm-ok);
-  --color-ok-soft: var(--fm-ok-soft);
-  --color-watch: var(--fm-watch);
-  --color-watch-soft: var(--fm-watch-soft);
-  --color-risk: var(--fm-risk);
-  --color-risk-soft: var(--fm-risk-soft);
-  --color-missed: var(--fm-missed);
-  --color-missed-soft: var(--fm-missed-soft);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-watch: var(--watch);
+  --color-watch-soft: var(--watch-soft);
+  --color-risk: var(--risk);
+  --color-risk-soft: var(--risk-soft);
+  --color-missed: var(--missed);
+  --color-missed-soft: var(--missed-soft);
+
+  --color-night-deep: var(--night-deep);
+  --color-night: var(--night);
+  --color-night-haze: var(--night-haze);
+  --color-snow: var(--snow);
+
+  /* Older token names, kept so existing pages keep working. Prefer the shadcn names above. */
+  --color-ink: var(--foreground);
+  --color-surface: var(--card);
+  --color-canvas: var(--background);
+  --color-line: var(--border);
+  --color-brand: var(--primary);
+
+  --animate-drift: fm-drift 70s linear infinite;
+  --animate-drift-slow: fm-drift 110s linear infinite;
+  --animate-snow-near: fm-snow-near 18s linear infinite;
+  --animate-snow-far: fm-snow-far 26s linear infinite;
+  --animate-twinkle: fm-twinkle 3s ease-in-out infinite;
+  --animate-scroll-cue: fm-scroll-cue 2.4s ease-in-out infinite;
+  --animate-train: fm-train 46s linear infinite;
+  --animate-fly: fm-fly 42s linear infinite;
+  --animate-flap: fm-flap 0.9s ease-in-out infinite;
+  --animate-sway: fm-sway 5.5s ease-in-out infinite;
+  --animate-shoot: fm-shoot 13s ease-in infinite;
+  --animate-signal: fm-signal 2.6s ease-in-out infinite;
+
+  @keyframes fm-drift {
+    to {
+      transform: translateX(-50%);
+    }
+  }
+  @keyframes fm-snow-near {
+    to {
+      transform: translate3d(300px, 1200px, 0);
+    }
+  }
+  @keyframes fm-snow-far {
+    to {
+      transform: translate3d(-180px, 720px, 0);
+    }
+  }
+  @keyframes fm-twinkle {
+    50% {
+      opacity: 0.3;
+    }
+  }
+  /* In the hero's SVG units: in from the left, across the viaduct, then a pause off screen. */
+  @keyframes fm-train {
+    0% {
+      transform: translateX(-760px);
+    }
+    80%,
+    100% {
+      transform: translateX(1560px);
+    }
+  }
+  @keyframes fm-fly {
+    from {
+      transform: translateX(-30vw);
+    }
+    to {
+      transform: translateX(130vw);
+    }
+  }
+  @keyframes fm-flap {
+    50% {
+      transform: scaleY(0.35);
+    }
+  }
+  @keyframes fm-sway {
+    0%,
+    100% {
+      transform: rotate(-7deg) translateY(0);
+    }
+    50% {
+      transform: rotate(6deg) translateY(-8px);
+    }
+  }
+  @keyframes fm-shoot {
+    0%,
+    88% {
+      opacity: 0;
+      transform: translate(0, 0) rotate(-24deg) scaleX(0.2);
+    }
+    91% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translate(-46vw, 20vh) rotate(-24deg) scaleX(1);
+    }
+  }
+  @keyframes fm-signal {
+    50% {
+      opacity: 0.55;
+    }
+  }
+  @keyframes fm-scroll-cue {
+    0% {
+      transform: scaleY(0);
+      transform-origin: 50% 0;
+    }
+    45% {
+      transform: scaleY(1);
+      transform-origin: 50% 0;
+    }
+    55% {
+      transform: scaleY(1);
+      transform-origin: 50% 100%;
+    }
+    100% {
+      transform: scaleY(0);
+      transform-origin: 50% 100%;
+    }
+  }
+}
+
+/* A strip of drifting fog, twice as wide as its box so animate-drift can loop it seamlessly. */
+@utility fog-layer {
+  position: absolute;
+  left: 0;
+  width: 200%;
+  background-repeat: repeat-x;
+  background-size: 50% 100%;
+  background-image:
+    radial-gradient(ellipse 34% 40% at 14% 58%, rgb(var(--fog-rgb) / 0.22), transparent 72%),
+    radial-gradient(ellipse 40% 34% at 48% 48%, rgb(var(--fog-rgb) / 0.16), transparent 72%),
+    radial-gradient(ellipse 32% 46% at 82% 62%, rgb(var(--fog-rgb) / 0.2), transparent 72%);
+}
+
+/* Soft clouds high in the hero's sky; loops like fog-layer. */
+@utility cloud-layer {
+  position: absolute;
+  left: 0;
+  width: 200%;
+  background-repeat: repeat-x;
+  background-size: 50% 100%;
+  background-image:
+    radial-gradient(ellipse 9% 22% at 12% 40%, rgb(var(--cloud-rgb) / 0.75), transparent 70%),
+    radial-gradient(ellipse 7% 16% at 17% 52%, rgb(var(--cloud-rgb) / 0.6), transparent 70%),
+    radial-gradient(ellipse 12% 20% at 52% 30%, rgb(var(--cloud-rgb) / 0.55), transparent 70%),
+    radial-gradient(ellipse 8% 14% at 58% 44%, rgb(var(--cloud-rgb) / 0.5), transparent 70%),
+    radial-gradient(ellipse 10% 18% at 84% 62%, rgb(var(--cloud-rgb) / 0.65), transparent 70%);
+}
+
+/*
+ * Falling snow: two tiled layers of flakes, near and far. Each layer is one loop larger than the
+ * screen (near: 300px by 1200px, far: 180px by 720px) and animate-snow-* slides it by that much.
+ */
+@utility snow-near {
+  background-image:
+    radial-gradient(circle at 30px 40px, rgb(var(--snow-rgb) / 0.85) 1.6px, transparent 2.6px),
+    radial-gradient(circle at 160px 120px, rgb(var(--snow-rgb) / 0.7) 1.2px, transparent 2.2px),
+    radial-gradient(circle at 250px 220px, rgb(var(--snow-rgb) / 0.8) 2px, transparent 3px),
+    radial-gradient(circle at 90px 260px, rgb(var(--snow-rgb) / 0.6) 1px, transparent 2px);
+  background-size: 300px 300px;
+}
+
+@utility snow-far {
+  background-image:
+    radial-gradient(circle at 20px 30px, rgb(var(--snow-rgb) / 0.6) 1px, transparent 1.8px),
+    radial-gradient(circle at 110px 90px, rgb(var(--snow-rgb) / 0.5) 0.8px, transparent 1.6px),
+    radial-gradient(circle at 150px 160px, rgb(var(--snow-rgb) / 0.55) 1px, transparent 1.8px),
+    radial-gradient(circle at 60px 140px, rgb(var(--snow-rgb) / 0.4) 0.7px, transparent 1.4px);
+  background-size: 180px 180px;
+}
+
+/* Small monospace caps label used above section headings. */
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
 }
 
 @layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    scrollbar-color: var(--border) transparent;
+  }
+
   body {
-    @apply bg-canvas text-ink antialiased;
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--primary) 35%, transparent);
+    color: var(--foreground);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+}
+
+/*
+ * Legacy: text-muted used to mean "secondary text". shadcn uses muted as a background, so the
+ * generated text-muted would be nearly invisible. This later rule keeps old markup readable.
+ * New code should use text-muted-foreground.
+ */
+@layer utilities {
+  .text-muted {
+    color: var(--muted-foreground);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-drift,
+  .animate-drift-slow,
+  .animate-snow-near,
+  .animate-snow-far,
+  .animate-twinkle,
+  .animate-scroll-cue,
+  .animate-train,
+  .animate-fly,
+  .animate-flap,
+  .animate-sway,
+  .animate-shoot,
+  .animate-signal {
+    animation: none;
+  }
+  :root[data-sky-ready] {
+    transition: none;
   }
 }

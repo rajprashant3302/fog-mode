@@ -21,7 +21,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import { toIstIso } from "../lib/clock";
 import { type CircuitSnapshot, CLOSED_CIRCUIT } from "../resilience/circuit-breaker";
-import type { RunState } from "../runs/state";
+import { mergeFocusTimes, type RunState } from "../runs/state";
 
 export const STATE_SK = "STATE";
 export const CIRCUIT_PK = "CIRCUIT#railradar";
@@ -34,6 +34,19 @@ export const watchSk = (tripId: string) => `WATCH#${tripId}`;
 export const runIdFor = (trainNumber: string, startDate: string) => `${trainNumber}#${startDate}`;
 
 const BATCH_GET_LIMIT = 100;
+
+/**
+ * STATE items written before trips could have several changes hold one focusAt, not
+ * focusTimes. getState reads either as a list, and the next write of focusTimes removes it.
+ */
+const LEGACY_FOCUS_AT = "focusAt";
+
+const strings = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : typeof value === "string"
+      ? [value]
+      : [];
 
 export class TrainRunsRepository {
   constructor(
@@ -67,8 +80,11 @@ export class TrainRunsRepository {
       new GetCommand({ TableName: this.tableName, Key: { pk: runPk(runId), sk: STATE_SK } }),
     );
     if (!response.Item) return undefined;
-    const { pk: _, sk: __, ...state } = response.Item;
-    return state as RunState;
+    const { pk: _, sk: __, [LEGACY_FOCUS_AT]: focusAt, focusTimes, ...state } = response.Item;
+    return {
+      ...state,
+      focusTimes: mergeFocusTimes(strings(focusTimes), strings(focusAt)),
+    } as RunState;
   }
 
   /** Create or replace the whole STATE item. Use updateState for an existing run. */
@@ -97,7 +113,8 @@ export class TrainRunsRepository {
       values[`:s${i}`] = value;
       sets.push(`#s${i} = :s${i}`);
     });
-    remove.forEach((field, i) => {
+    const removing = changes.focusTimes === undefined ? remove : [...remove, LEGACY_FOCUS_AT];
+    removing.forEach((field, i) => {
       names[`#r${i}`] = field;
       removes.push(`#r${i}`);
     });

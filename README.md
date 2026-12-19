@@ -1,9 +1,10 @@
 # Fog Mode
 
-Know before the junction whether you'll make your second train, and what to take if you won't.
+Know before each junction whether you'll make your next train, and what to take if you won't.
 
-Fog Mode watches a two-train journey home through North India's fog season. It estimates the chance
-of missing the connection from live train status. When data goes stale or the API fails, it widens
+Fog Mode watches a journey of two to four trains through North India's fog season. It estimates the
+chance of missing each change of trains from live train status, simulating the trains together
+because one foggy night slows them all. When data goes stale or the API fails, it widens
 that estimate honestly instead of going quiet. It alerts only when something has really changed,
 and it offers the next trains you can still make.
 

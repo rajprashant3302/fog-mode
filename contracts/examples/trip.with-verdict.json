@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "tripId": "trip_01JFOGMODEEXAMPLE0000000001",
   "createdAt": "2026-12-18T17:30:00+05:30",
-  "expiresAt": 1797716700,
+  "expiresAt": 1797760800,
   "contact": { "email": "traveller@example.com", "telegramChatId": null },
   "personFactor": "luggage",
   "legs": [
@@ -19,11 +19,18 @@
       "startDate": "2026-12-18",
       "runId": "67890#2026-12-18",
       "fromStation": "CHG",
-      "toStation": "HOME",
+      "toStation": "MID",
       "coach": "S4"
+    },
+    {
+      "trainNumber": "24680",
+      "startDate": "2026-12-19",
+      "runId": "24680#2026-12-19",
+      "fromStation": "MID",
+      "toStation": "HOME",
+      "coach": null
     }
   ],
-  "changeStation": "CHG",
   "reference": {
     "fetchedAt": "2026-12-18T17:30:02+05:30",
     "delayProfiles": {
@@ -32,40 +39,80 @@
         { "code": "CHG", "avgArrivalDelayMinutes": 31, "avgDepartureDelayMinutes": null }
       ],
       "67890#2026-12-18": [
-        { "code": "CHG", "avgArrivalDelayMinutes": null, "avgDepartureDelayMinutes": 12 }
-      ]
+        { "code": "CHG", "avgArrivalDelayMinutes": null, "avgDepartureDelayMinutes": 12 },
+        { "code": "MID", "avgArrivalDelayMinutes": 18, "avgDepartureDelayMinutes": null }
+      ],
+      "24680#2026-12-19": []
     },
-    "coachPositions": {
-      "12345#2026-12-18": { "platform": "1", "coachIndex": 19, "totalCoaches": 23 },
-      "67890#2026-12-18": null
-    },
-    "alternatives": [
+    "connections": [
       {
-        "trainNumber": "54321",
-        "scheduledDeparture": "2026-12-18T23:40:00+05:30",
-        "scheduledArrival": "2026-12-19T03:15:00+05:30"
+        "station": "CHG",
+        "arriving": { "platform": "1", "coachIndex": 19, "totalCoaches": 23 },
+        "departing": null,
+        "alternatives": [
+          {
+            "trainNumber": "54321",
+            "scheduledDeparture": "2026-12-18T23:40:00+05:30",
+            "scheduledArrival": "2026-12-19T03:15:00+05:30"
+          }
+        ],
+        "platformCount": 6
+      },
+      {
+        "station": "MID",
+        "arriving": null,
+        "departing": null,
+        "alternatives": [],
+        "platformCount": null
       }
-    ],
-    "stationPlatformCount": 6
+    ]
   },
   "verdict": {
     "updatedAt": "2026-12-18T21:04:00+05:30",
-    "missProbability": 0.62,
-    "arrivalRange": {
-      "p10": "2026-12-18T22:41:00+05:30",
-      "p50": "2026-12-18T22:58:00+05:30",
-      "p90": "2026-12-18T23:25:00+05:30"
-    },
-    "transferMinutes": { "p10": 8, "p50": 10, "p90": 13 },
-    "sourceLine": "Live, 6 min ago",
-    "reason": "Your first train lost 25 minutes in the last hour; your connection leaves on time.",
-    "decideBy": "2026-12-18T21:45:00+05:30",
-    "alternatives": [
+    "missProbability": 0.66,
+    "focus": 0,
+    "connections": [
       {
-        "trainNumber": "54321",
-        "departure": "2026-12-18T23:40:00+05:30",
-        "makeProbability": 0.93,
-        "expectedArrival": "2026-12-19T03:15:00+05:30"
+        "station": "CHG",
+        "state": "AT_RISK",
+        "missProbability": 0.62,
+        "scheduledArrival": "2026-12-18T22:30:00+05:30",
+        "scheduledDeparture": "2026-12-18T23:10:00+05:30",
+        "arrivalRange": {
+          "p10": "2026-12-18T22:41:00+05:30",
+          "p50": "2026-12-18T22:58:00+05:30",
+          "p90": "2026-12-18T23:25:00+05:30"
+        },
+        "transferMinutes": { "p10": 8, "p50": 10, "p90": 13 },
+        "sourceLine": "Live, 6 min ago",
+        "reason": "Train 12345 lost 25 minutes in the last hour; your connection leaves on time.",
+        "decideBy": "2026-12-18T22:40:00+05:30",
+        "alternatives": [
+          {
+            "trainNumber": "54321",
+            "departure": "2026-12-18T23:40:00+05:30",
+            "makeProbability": 0.93,
+            "expectedArrival": "2026-12-19T03:15:00+05:30",
+            "keepsNextConnection": true
+          }
+        ]
+      },
+      {
+        "station": "MID",
+        "state": "ON_TRACK",
+        "missProbability": 0.08,
+        "scheduledArrival": "2026-12-19T02:55:00+05:30",
+        "scheduledDeparture": "2026-12-19T04:20:00+05:30",
+        "arrivalRange": {
+          "p10": "2026-12-19T02:58:00+05:30",
+          "p50": "2026-12-19T03:12:00+05:30",
+          "p90": "2026-12-19T03:41:00+05:30"
+        },
+        "transferMinutes": { "p10": 7, "p50": 9, "p90": 12 },
+        "sourceLine": "Estimate from timetable and history",
+        "reason": "Train 67890 is running on time.",
+        "decideBy": "2026-12-19T03:50:00+05:30",
+        "alternatives": []
       }
     ]
   },

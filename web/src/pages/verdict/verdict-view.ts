@@ -1,32 +1,59 @@
-import type { AlertState, Trip, Verdict } from "@fogmode/contracts";
+/**
+ * Plain helpers that turn a trip and its verdict into what the verdict page shows. No React, so
+ * each rule is easy to read and test on its own.
+ */
+import {
+  type AlertState,
+  type ConnectionVerdict,
+  connectionsOf,
+  type Leg,
+  type Trip,
+  type Verdict,
+} from "@fogmode/contracts";
 
-export const PLAIN_STATE_COPY: Record<AlertState, { headline: string; guidance: string }> = {
-  ON_TRACK: {
-    headline: "You're on track to make your second train.",
-    guidance: "Keep watching occasionally; no action needed right now.",
-  },
-  WATCH: {
-    headline: "Connection is getting tight.",
-    guidance: "Keep an eye on updates as your first train approaches the junction.",
-  },
-  AT_RISK: {
-    headline: "Connection is at risk.",
-    guidance: "Review the next backup trains below before your decide-by time.",
-  },
-  LIKELY_MISSED: {
-    headline: "You're likely to miss your second train.",
-    guidance: "Plan around one of the backup services below instead.",
-  },
-  MADE: {
-    headline: "Connection made.",
-    guidance: "Your second train departed after you had enough time to transfer.",
-  },
-  MISSED: {
-    headline: "Connection missed.",
-    guidance: "Your second train has already left; check the next trains below.",
-  },
-};
+export function stateCopy(
+  state: AlertState,
+  station: string,
+  changes: number,
+): { headline: string; guidance: string } {
+  switch (state) {
+    case "ON_TRACK":
+      return {
+        headline:
+          changes > 1
+            ? "You're on track for every change."
+            : "You're on track to make your connection.",
+        guidance: "Nothing to do. We'll tell you the moment that changes.",
+      };
+    case "WATCH":
+      return {
+        headline: `Your change at ${station} is getting tight.`,
+        guidance: "Nothing to do yet. Keep this page open or wait for an alert.",
+      };
+    case "AT_RISK":
+      return {
+        headline: `Your change at ${station} is at risk.`,
+        guidance: "Look over the backup trains below before the decide-by time.",
+      };
+    case "LIKELY_MISSED":
+      return {
+        headline: `You'll probably miss your change at ${station}.`,
+        guidance: "Plan on one of the backup trains below instead.",
+      };
+    case "MADE":
+      return {
+        headline: changes > 1 ? "You made every change." : "You made your connection.",
+        guidance: "Enjoy the rest of the journey.",
+      };
+    case "MISSED":
+      return {
+        headline: `You missed your change at ${station}.`,
+        guidance: "Your onward train has left. The next trains from there are below.",
+      };
+  }
+}
 
+/** 23:40, in Indian time whatever the device's zone. */
 export function formatIstTime(iso: string): string {
   return new Date(iso).toLocaleTimeString("en-IN", {
     hour: "2-digit",
@@ -36,30 +63,71 @@ export function formatIstTime(iso: string): string {
   });
 }
 
-export function isInsufficientData(verdict: Verdict | null): boolean {
-  if (!verdict) return false;
-  return verdict.reason.toLowerCase().startsWith("insufficient data");
+export const minutesBetween = (fromIso: string, toIso: string) =>
+  Math.round((Date.parse(toIso) - Date.parse(fromIso)) / 60_000);
+
+export const percent = (probability: number) =>
+  Math.max(0, Math.min(100, Math.round(probability * 100)));
+
+export function isInsufficient(connection: ConnectionVerdict): boolean {
+  return connection.reason.toLowerCase().startsWith("insufficient data");
 }
 
-/** Extract 2-3 readable reasons from the API verdict without inventing facts. */
-export function buildVerdictReasons(trip: Trip, verdict: Verdict): string[] {
-  const sentences = verdict.reason
-    .split(/(?<=[.!?])\s+/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+/** Minutes late at the change, on the median estimate. Null without a timetable. */
+export function expectedDelayMinutes(connection: ConnectionVerdict): number | null {
+  if (!connection.scheduledArrival) return null;
+  return minutesBetween(connection.scheduledArrival, connection.arrivalRange.p50);
+}
 
-  const reasons = [...sentences];
-  if (reasons.length < 2) {
-    reasons.push(
-      `Expected arrival at ${trip.changeStation}: ${formatIstTime(verdict.arrivalRange.p10)}–${formatIstTime(verdict.arrivalRange.p90)} IST (median ${formatIstTime(verdict.arrivalRange.p50)}).`,
-    );
-  }
-  if (reasons.length < 3) {
-    reasons.push(
-      `Estimated platform change time: ~${Math.round(verdict.transferMinutes.p50)} min (range ${Math.round(verdict.transferMinutes.p10)}–${Math.round(verdict.transferMinutes.p90)} min).`,
-    );
-  }
-  return reasons.slice(0, 3);
+/**
+ * Minutes to spare at the change on the median estimate: the onward train's departure minus the
+ * expected arrival and the time to change platforms. Negative means short.
+ */
+export function spareMinutes(connection: ConnectionVerdict): number | null {
+  if (!connection.scheduledDeparture) return null;
+  return (
+    minutesBetween(connection.arrivalRange.p50, connection.scheduledDeparture) -
+    Math.round(connection.transferMinutes.p50)
+  );
+}
+
+/** A change after a missed one no longer applies: the passenger isn't on that train any more. */
+export function isOffPlan(verdict: Verdict, index: number): boolean {
+  return verdict.connections.slice(0, index).some((connection) => connection.state === "MISSED");
+}
+
+export interface JourneyRow {
+  leg: Leg;
+  /** 1-based, as the passenger counts trains. */
+  number: number;
+  /** The change at the end of this leg, if it isn't the last. */
+  change: { index: number; station: string; verdict: ConnectionVerdict | undefined } | null;
+  /** When this train leaves its first station for this passenger, when known. */
+  departs: string | null;
+  /** When it reaches the change at its end, when known. */
+  arrives: string | null;
+}
+
+/** The journey as the page draws it: each train, then the change it ends at. */
+export function journeyRows(trip: Trip, verdict: Verdict | null): JourneyRow[] {
+  const changes = connectionsOf(trip.legs);
+  return trip.legs.map((leg, index) => {
+    const change = changes[index];
+    const before = index > 0 ? verdict?.connections[index - 1] : undefined;
+    const after = change ? verdict?.connections[change.index] : undefined;
+    return {
+      leg,
+      number: index + 1,
+      change: change ? { index: change.index, station: change.station, verdict: after } : null,
+      departs: before?.scheduledDeparture ?? null,
+      arrives: after?.scheduledArrival ?? null,
+    };
+  });
+}
+
+/** Every station of the journey in order: where it starts, each change, where it ends. */
+export function routeStations(trip: Trip): string[] {
+  return [trip.legs[0].fromStation, ...trip.legs.map((leg) => leg.toStation)];
 }
 
 export function addMinutesIso(iso: string, minutes: number): string {
@@ -68,19 +136,14 @@ export function addMinutesIso(iso: string, minutes: number): string {
   return `${new Date(istMs).toISOString().slice(0, 19)}+05:30`;
 }
 
+/** The body for scripts/replay: every run of the trip, optionally with a RailRadar outage. */
 export function buildReplayPayload(trip: Trip, outageEnabled: boolean, baseIso: string): string {
   const payload: Record<string, unknown> = {
-    runs: trip.legs.map((leg) => ({
-      trainNumber: leg.trainNumber,
-      startDate: leg.startDate,
-    })),
+    runs: trip.legs.map((leg) => ({ trainNumber: leg.trainNumber, startDate: leg.startDate })),
     speed: 120,
   };
   if (outageEnabled) {
-    payload.fault = {
-      apiDownFrom: baseIso,
-      apiDownUntil: addMinutesIso(baseIso, 30),
-    };
+    payload.fault = { apiDownFrom: baseIso, apiDownUntil: addMinutesIso(baseIso, 30) };
   }
   return JSON.stringify(payload, null, 2);
 }

@@ -1,7 +1,7 @@
 # Architecture
 
-Fog Mode watches a two-train journey and estimates the chance of missing the connection, honestly,
-even when the data is patchy.
+Fog Mode watches a journey of two to four trains and estimates the chance of missing each
+connection, honestly, even when the data is patchy.
 
 ## Flow
 
@@ -24,7 +24,14 @@ ingest: trips API (phone fix) ──┤   TrainRunUpdated with source "phone"
                                                          └──> engine: telegram notifier
 
 web (HTTP API + Lambda + S3) ──> API Gateway HTTP API ──> ingest: trips API ──> Trips, TrainRuns tables
+                                                                        └──> station list: memory,
+                                                                             S3 (weekly), RailRadar
 ```
+
+The trip form suggests stations as the passenger types (`GET /stations`, debounced in the
+browser). The trips Lambda keeps RailRadar's station list itself, so the list is never sent to
+browsers in bulk; search forgives typos and knows older names such as Bombay
+([ingest README](../services/ingest/README.md#station-search)).
 
 ## Infrastructure
 
@@ -61,29 +68,42 @@ including polls skipped while RailRadar was down, kept 90 days. Replays read fro
 
 ## Polling
 
-A run is polled while a trip watches it, more often as it nears the change station: hourly when
-more than six hours away, then every 20 and 10 minutes, and every 3 minutes in the last 45. It
-stops 90 minutes after the connection time (delay included) or when the run ends. The ticker
+A run is polled while a trip watches it, more often as it nears a change of trains: hourly when
+more than six hours away, then every 20 and 10 minutes, and every 3 minutes in the last 45. Each
+run keeps a list of focus times, one per change it is part of (a middle train has two: its arrival
+at one change and its departure from the one before). The nearest open focus sets the pace, and
+polling stops 90 minutes after the last one (delay included) or when the run ends. The ticker
 ticks a trip only while one of its runs is still polled, so a replayed night never gets real-time
 ticks.
 
 ## Model
 
+A trip has two to four legs; each leg ends where the next begins, and that station is a change
+(connection) `i`. For every change:
+
 ```text
-slack S = D2 - A1 - T
-P_miss  = share of 2,000 samples where S < 0
+slack S_i = D_(i+1) - A_i - T_i
+P_miss_i  = share of 2,000 samples where S_i < 0
 ```
 
-- **A1**, leg 1's arrival: last observed delay, the train's history over the remaining stretch,
-  and a late tail that widens as data ages. A train that hasn't reported a station it was due at
-  is treated as late.
-- **D2**, leg 2's departure: its own delay if it comes from far away, linked to leg 1 by a shared
-  fog factor.
-- **T**, the change time: walking distance from coach to coach, stairs, and how fast this person
+- **A_i**, the arriving train's arrival at the change: last observed delay, the train's history
+  over the remaining stretch, and a late tail that widens as data ages. A train that hasn't
+  reported a station it was due at is treated as late.
+- **D_(i+1)**, the onward train's departure: its own delay if it comes from far away.
+- **T_i**, the change time: walking distance from coach to coach, stairs, and how fast this person
   moves; a station-size fallback when platforms are unknown.
 
-Alert states (`ON_TRACK`, `WATCH`, `AT_RISK`, `LIKELY_MISSED`) use hysteresis and escalate only on
-fresh reports. At most four pushes per trip; the bar drops near the decision deadline.
+All changes are simulated on the same sampled nights: one fog factor per sample is shared by every
+train, so a foggy night makes every change worse at once. The journey's miss probability is the
+share of nights on which at least one open change is missed. A change is decided once its onward
+train has left: made if the passenger had time to get across, missed otherwise; decided changes
+keep their verdict and are not simulated again.
+
+Each change has its own alert state (`ON_TRACK`, `WATCH`, `AT_RISK`, `LIKELY_MISSED`, then `MADE`
+or `MISSED`), with hysteresis, escalating only on a fresh report from one of its own trains. The
+trip's state is the worst open change, which becomes the focus of alerts; a backup train for one
+change says whether it still keeps the next change. At most four pushes per trip; the bar drops
+near the decision deadline, and a move of the focus to a risky change counts as news.
 
 ## When RailRadar fails
 
@@ -113,3 +133,26 @@ alarms on the ops alerts topic.
 - The recordings bucket blocks public access and refuses plain HTTP. Tables and queues are
   encrypted at rest.
 - Raw phone coordinates are never stored: only the position snapped to the route.
+
+### One passenger's trip stays theirs
+
+There are no accounts, so a trip's link is its key:
+
+- Every trip id is a random UUID (122 random bits), made on the server. Ids can't be guessed or
+  counted, and two people creating trips at the same moment always get different ones.
+- There is no route that lists trips, and the API never scans the table for a caller. A wrong or
+  guessed id answers 404, the same as a deleted trip.
+- Answers carry `cache-control: no-store`, and contact details come back masked
+  (`r***@example.com`). Trip pages are sent with `x-robots-tag: noindex, nofollow`.
+- The browser stores nothing: no cookies, local storage or account. Opening the site on another
+  device, or someone else opening it, shows only the landing page.
+- Seeing a trip needs only its link; changing it needs its owner key. Creating a trip returns
+  a random 256-bit key, once. Stopping the trip or sending a phone location must present it as
+  `Authorization: Bearer <key>`, or the API answers 401 (no key) or 403 (wrong key) before
+  touching anything. The Trips table keeps only the key's SHA-256, never the key, and the API
+  never returns that hash.
+- The web app puts the key in the creator's link after `#key=`. Browsers never send that part
+  of a link to a server, not even in the Referer header, and the site stores nothing, so the key
+  stays with whoever holds that link. The trip page offers the creator a view-only link to share
+  instead, and a Stop alerts button that deletes the trip once they confirm. A trip saved before
+  owner keys existed can't be changed by anyone.

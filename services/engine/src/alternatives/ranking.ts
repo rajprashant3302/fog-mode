@@ -1,13 +1,14 @@
 /**
- * Rank the next trains from the change station to the destination.
+ * Rank the next trains from a change station, for when its connection is missed.
  *
- * For each scheduled alternative in trip.reference.alternatives, makeProbability is the share of
+ * For each scheduled alternative in trip.reference.connections[i].alternatives (trains from the
+ * station to where the missed onward train was going), makeProbability is the share of
  * Monte Carlo samples where the passenger is on the platform at least ALTERNATIVE_SAFETY_MARGIN_MINUTES
  * before its scheduled departure (scheduled times only, live delay unknown).
  * Keep options at or above MIN_VISIBLE_MAKE_PROBABILITY, classify SAFE vs RISKY, order SAFE first
  * then earliest expected arrival home, and cap at MAX_ALTERNATIVES.
  */
-import type { Alternative, Reference } from "@fogmode/contracts";
+import type { Alternative, ConnectionReference } from "@fogmode/contracts";
 import { parseIso, toIstIso } from "../lib/clock";
 import { percentile } from "../model/arrival";
 
@@ -36,7 +37,7 @@ export interface RankingResult {
 }
 
 export function rankAlternativesDetailed(
-  scheduled: Reference["alternatives"],
+  scheduled: ConnectionReference["alternatives"],
   /** Per sample, the moment the passenger is ready on the departure platform. */
   readyAtSamples: readonly Date[],
 ): RankingResult {
@@ -71,6 +72,7 @@ export function rankAlternativesDetailed(
       departure: train.scheduledDeparture,
       makeProbability,
       expectedArrival: train.scheduledArrival,
+      keepsNextConnection: null,
       status,
       label: SCHEDULED_UNKNOWN_DELAY_LABEL,
       spareMinutes: Math.round(percentile(rawSpareMinutes, 0.5)),
@@ -100,30 +102,33 @@ export function rankAlternativesDetailed(
 }
 
 export function toContractAlternatives(ranked: readonly RankedAlternative[]): Alternative[] {
-  return ranked.map(({ trainNumber, departure, makeProbability, expectedArrival }) => ({
-    trainNumber,
-    departure,
-    makeProbability,
-    expectedArrival,
-  }));
+  return ranked.map(
+    ({ trainNumber, departure, makeProbability, expectedArrival, keepsNextConnection }) => ({
+      trainNumber,
+      departure,
+      makeProbability,
+      expectedArrival,
+      keepsNextConnection,
+    }),
+  );
 }
 
 export function rankAlternatives(
-  scheduled: Reference["alternatives"],
+  scheduled: ConnectionReference["alternatives"],
   /** Per sample, the moment the passenger is ready on the departure platform. */
   readyAtSamples: readonly Date[],
 ): Alternative[] {
   return toContractAlternatives(rankAlternativesDetailed(scheduled, readyAtSamples).options);
 }
 
-/** Last moment the passenger can still act (before leg 2 or top backup leaves). */
+/** Last moment the passenger can still act (before the onward train or the top backup leaves). */
 export function computeDecideBy(input: {
-  leg2ScheduledDepartureIso: string | null;
+  onwardDepartureIso: string | null;
   bestAlternativeDepartureIso: string | null;
   isFinal: boolean;
 }): string | null {
   if (input.isFinal) return null;
-  const times = [input.leg2ScheduledDepartureIso, input.bestAlternativeDepartureIso]
+  const times = [input.onwardDepartureIso, input.bestAlternativeDepartureIso]
     .filter((iso): iso is string => Boolean(iso))
     .map((iso) => parseIso(iso).getTime());
   if (times.length === 0) return null;
