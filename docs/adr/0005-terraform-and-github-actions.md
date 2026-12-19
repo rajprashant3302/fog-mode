@@ -25,8 +25,12 @@ CloudFormation exports lock the stack that exports them.
   environment's permissions boundary.
 - **Secrets** stay in GitHub environment secrets and are written to SSM by the deploy, never to
   Terraform state.
-- **The web app** moves from Amplify to S3 + CloudFront in the same Terraform, so the deploy wires
-  the API URL and CORS origin itself.
+- **The web app** moves from Amplify into the same Terraform, so the deploy wires the API URL and
+  CORS origin itself. It runs without a CDN: a private S3 bucket read by a small Lambda behind its
+  own HTTP API, which adds the security headers and serves client-side routes. New AWS accounts
+  cannot create CloudFront distributions until AWS Support verifies them, and a passenger site with
+  hackathon-scale traffic gains little from edge caching. CloudFront can go in front later with no
+  change to the app.
 
 ## Consequences
 

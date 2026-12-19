@@ -11,8 +11,8 @@ output "web_bucket_name" {
   value = module.web.bucket_name
 }
 
-output "web_distribution_id" {
-  value = module.web.distribution_id
+output "web_server_function_name" {
+  value = module.web.server_function_name
 }
 
 output "trips_api_url" {
@@ -47,6 +47,7 @@ output "secret_parameters" {
 output "log_groups" {
   description = "For aws logs tail <name> --follow."
   value = [
-    for name in concat(module.ingest.function_names, module.engine.function_names) : "/aws/lambda/${name}"
+    for name in concat(module.ingest.function_names, module.engine.function_names, [module.web.server_function_name]) :
+    "/aws/lambda/${name}"
   ]
 }

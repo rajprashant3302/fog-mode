@@ -141,6 +141,8 @@ Every log group: `./scripts/infra.ps1 -Action output -Environment dev` (`log_gro
 | `fogmode-<env>-telegram-notifier-errors` | Telegram alerts can't be sent                | Notifier logs; check the bot token              |
 | `fogmode-<env>-engine-dlq`               | Events or alerts failed every retry          | Read the messages in the DLQ, fix, then redrive |
 | `fogmode-<env>-alert-delivery-failures`  | An alert, its event or a subscription failed | Risk engine and notifier logs                   |
+| `fogmode-<env>-web-errors`               | The site server crashes                      | Logs of `/aws/lambda/fogmode-<env>-web`         |
+| `fogmode-<env>-web-5xx`                  | Passengers can't open the site               | Site server logs; check the bucket has the app  |
 
 Alarms go to the ops alerts topic, which emails `OPS_ALERT_EMAIL` once it is confirmed.
 

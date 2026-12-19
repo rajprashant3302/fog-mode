@@ -23,7 +23,7 @@ ingest: trips API (phone fix) ──┤   TrainRunUpdated with source "phone"
                                 └─ push ─> SNS user alerts ──> email
                                                          └──> engine: telegram notifier
 
-web (CloudFront + S3) ──> API Gateway HTTP API ──> ingest: trips API ──> Trips, TrainRuns tables
+web (HTTP API + Lambda + S3) ──> API Gateway HTTP API ──> ingest: trips API ──> Trips, TrainRuns tables
 ```
 
 ## Infrastructure
@@ -36,7 +36,7 @@ built from four modules ([ADR 0005](adr/0005-terraform-and-github-actions.md)):
 | `foundation` | Mrinal   | Event bus, Trips and TrainRuns tables, recordings bucket, ops alerts topic, budget      |
 | `ingest`     | Mrinal   | Poller, ticker, replayer, trips API Lambdas; schedules; HTTP API; alarms                |
 | `engine`     | Prashant | Risk engine and Telegram notifier Lambdas; user alerts topic; dead-letter queue; alarms |
-| `web`        | Prashant | Site bucket, CloudFront distribution with security headers and SPA routing              |
+| `web`        | Prashant | Site bucket; site-server Lambda and HTTP API with security headers and SPA routing      |
 
 The modules take each other's names and ARNs as inputs. Every resource is named
 `fogmode-<stage>-…`, which the deploy roles and the workloads' permissions boundary rely on.

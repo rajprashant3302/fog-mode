@@ -17,7 +17,7 @@ infra/
 │       ├── foundation/  Event bus, Trips and TrainRuns tables, recordings bucket, ops alerts, budget
 │       ├── ingest/      Poller, ticker, replayer, trips API; HTTP API; schedules; alarms
 │       ├── engine/      Risk engine, Telegram notifier, user alerts topic, DLQ; alarms
-│       ├── web/         Site bucket and CloudFront (security headers, SPA routes)
+│       ├── web/         Site bucket, site-server Lambda and HTTP API (security headers, SPA routes)
 │       └── lambda-function/  One Lambda with its role, logs, alarm and async settings
 └── .tflint.hcl
 ```

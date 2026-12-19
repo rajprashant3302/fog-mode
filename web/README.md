@@ -1,7 +1,8 @@
 # Web app (`@fogmode/web`)
 
-React + Vite + TypeScript + Tailwind CSS v4, hosted on S3 behind CloudFront
-([infra/terraform/modules/web](../infra/terraform/modules/web)). Every deploy builds it against
+React + Vite + TypeScript + Tailwind CSS v4, stored in S3 and served by a small Lambda behind an
+HTTP API, with no CDN ([infra/terraform/modules/web](../infra/terraform/modules/web)). The Lambda
+adds the security headers (CSP, HSTS) and serves `index.html` for client-side routes. Every deploy builds it against
 that environment's API and uploads it.
 
 ```text

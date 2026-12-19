@@ -1,5 +1,6 @@
-# The web app: a private S3 bucket served through CloudFront. GitHub Actions uploads web/dist after
-# every deploy. Owner: Mrinal.
+# The web app, with no CDN: a private S3 bucket read by a small Lambda (site-server/) behind its own
+# HTTP API, which gives an HTTPS URL. The Lambda adds the security headers and serves index.html for
+# client-side routes. GitHub Actions uploads web/dist after every deploy. Owner: Mrinal.
 
 terraform {
   required_version = ">= 1.10.0"
@@ -47,32 +48,7 @@ resource "aws_s3_bucket_ownership_controls" "site" {
   }
 }
 
-resource "aws_cloudfront_origin_access_control" "site" {
-  name                              = "${var.name_prefix}-web"
-  description                       = "CloudFront reads the private web bucket."
-  origin_access_control_origin_type = "s3"
-  signing_behavior                  = "always"
-  signing_protocol                  = "sigv4"
-}
-
 data "aws_iam_policy_document" "site" {
-  statement {
-    sid       = "CloudFrontReadsSite"
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.site.arn}/*"]
-
-    principals {
-      type        = "Service"
-      identifiers = ["cloudfront.amazonaws.com"]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "AWS:SourceArn"
-      values   = [aws_cloudfront_distribution.site.arn]
-    }
-  }
-
   statement {
     sid       = "DenyInsecureTransport"
     effect    = "Deny"
@@ -99,109 +75,121 @@ resource "aws_s3_bucket_policy" "site" {
   depends_on = [aws_s3_bucket_public_access_block.site]
 }
 
-# Client-side routes such as /trips/abc have no file: serve index.html for any path without an
-# extension. Missing files (with an extension) still 404, unlike a blanket error-page rewrite.
-resource "aws_cloudfront_function" "spa_routes" {
-  name    = "${var.name_prefix}-spa-routes"
-  runtime = "cloudfront-js-2.0"
-  comment = "Serve index.html for client-side routes."
-  publish = true
-  code    = file("${path.module}/spa-routes.js")
+# ------------------------------------------------------------------ site server
+
+locals {
+  alarm_actions = [var.alarm_topic_arn]
 }
 
-data "aws_cloudfront_cache_policy" "optimized" {
-  name = "Managed-CachingOptimized"
-}
-
-resource "aws_cloudfront_response_headers_policy" "site" {
-  name    = "${var.name_prefix}-web-security"
-  comment = "Security headers for the Fog Mode web app."
-
-  security_headers_config {
-    content_security_policy {
-      override = true
-      content_security_policy = join("; ", [
-        "default-src 'self'",
-        "script-src 'self'",
-        "style-src 'self'",
-        "img-src 'self' data:",
-        "font-src 'self'",
-        "connect-src 'self' https://*.execute-api.${data.aws_region.current.region}.amazonaws.com",
-        "object-src 'none'",
-        "base-uri 'self'",
-        "form-action 'self'",
-        "frame-ancestors 'none'",
-      ])
-    }
-
-    strict_transport_security {
-      override                   = true
-      access_control_max_age_sec = 63072000
-      include_subdomains         = true
-      preload                    = false
-    }
-
-    content_type_options {
-      override = true
-    }
-
-    frame_options {
-      override     = true
-      frame_option = "DENY"
-    }
-
-    referrer_policy {
-      override        = true
-      referrer_policy = "strict-origin-when-cross-origin"
-    }
+# ListBucket lets a missing file come back as 404 rather than 403.
+data "aws_iam_policy_document" "server" {
+  statement {
+    sid       = "ReadSite"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.site.arn}/*"]
   }
 
-  # The verdict page asks for the phone's location; nothing else is needed.
-  custom_headers_config {
-    items {
-      header   = "Permissions-Policy"
-      value    = "geolocation=(self), camera=(), microphone=(), payment=(), usb=()"
-      override = true
-    }
+  statement {
+    sid       = "ListSite"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.site.arn]
   }
 }
 
-resource "aws_cloudfront_distribution" "site" {
-  enabled             = true
-  comment             = "${var.name_prefix} web app"
-  default_root_object = "index.html"
-  is_ipv6_enabled     = true
-  http_version        = "http2and3"
-  price_class         = var.price_class
+module "server" {
+  source = "../lambda-function"
 
-  origin {
-    origin_id                = "site"
-    domain_name              = aws_s3_bucket.site.bucket_regional_domain_name
-    origin_access_control_id = aws_cloudfront_origin_access_control.site.id
+  function_name            = "${var.name_prefix}-web"
+  description              = "Serves the web app from S3 with security headers and client-side routes."
+  source_dir               = "${path.module}/site-server"
+  timeout                  = 10
+  environment              = { SITE_BUCKET = aws_s3_bucket.site.bucket }
+  policy_json              = data.aws_iam_policy_document.server.json
+  permissions_boundary_arn = var.permissions_boundary_arn
+  log_retention_days       = var.log_retention_days
+  alarm_actions            = local.alarm_actions
+
+  errors_alarm = {
+    threshold   = 5
+    description = "The web app server is failing. Passengers cannot open the site."
+  }
+}
+
+# ------------------------------------------------------------------ HTTPS endpoint
+
+resource "aws_apigatewayv2_api" "site" {
+  name          = "${var.name_prefix}-web"
+  protocol_type = "HTTP"
+  description   = "Fog Mode web app."
+}
+
+resource "aws_apigatewayv2_integration" "site" {
+  api_id                 = aws_apigatewayv2_api.site.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = module.server.invoke_arn
+  payload_format_version = "2.0"
+  timeout_milliseconds   = 10000
+}
+
+# Every method and path goes to the server, which answers GET and HEAD.
+resource "aws_apigatewayv2_route" "site" {
+  api_id    = aws_apigatewayv2_api.site.id
+  route_key = "$default"
+  target    = "integrations/${aws_apigatewayv2_integration.site.id}"
+}
+
+resource "aws_cloudwatch_log_group" "access" {
+  name              = "/aws/apigateway/${var.name_prefix}-web"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_apigatewayv2_stage" "site" {
+  api_id      = aws_apigatewayv2_api.site.id
+  name        = "$default"
+  auto_deploy = true
+
+  # A cap on what a flood of requests can cost.
+  default_route_settings {
+    throttling_rate_limit  = var.throttle_rate_limit
+    throttling_burst_limit = var.throttle_burst_limit
   }
 
-  default_cache_behavior {
-    target_origin_id           = "site"
-    viewer_protocol_policy     = "redirect-to-https"
-    allowed_methods            = ["GET", "HEAD", "OPTIONS"]
-    cached_methods             = ["GET", "HEAD"]
-    compress                   = true
-    cache_policy_id            = data.aws_cloudfront_cache_policy.optimized.id
-    response_headers_policy_id = aws_cloudfront_response_headers_policy.site.id
-
-    function_association {
-      event_type   = "viewer-request"
-      function_arn = aws_cloudfront_function.spa_routes.arn
-    }
+  # No IP addresses: request id, path, status and timing are enough to debug.
+  access_log_settings {
+    destination_arn = aws_cloudwatch_log_group.access.arn
+    format = jsonencode({
+      requestId         = "$context.requestId"
+      method            = "$context.httpMethod"
+      path              = "$context.path"
+      status            = "$context.status"
+      responseLatency   = "$context.responseLatency"
+      integrationStatus = "$context.integrationStatus"
+      integrationError  = "$context.integrationErrorMessage"
+      requestTime       = "$context.requestTime"
+    })
   }
+}
 
-  restrictions {
-    geo_restriction {
-      restriction_type = "none"
-    }
-  }
+resource "aws_lambda_permission" "site" {
+  statement_id  = "AllowWebApi"
+  action        = "lambda:InvokeFunction"
+  function_name = module.server.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.site.execution_arn}/*/*"
+}
 
-  viewer_certificate {
-    cloudfront_default_certificate = true
-  }
+resource "aws_cloudwatch_metric_alarm" "site_5xx" {
+  alarm_name          = "${var.name_prefix}-web-5xx"
+  alarm_description   = "The web app is returning server errors."
+  namespace           = "AWS/ApiGateway"
+  metric_name         = "5xx"
+  dimensions          = { ApiId = aws_apigatewayv2_api.site.id, Stage = "$default" }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 5
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
 }

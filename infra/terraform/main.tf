@@ -26,8 +26,10 @@ module "foundation" {
 module "web" {
   source = "./modules/web"
 
-  name_prefix = local.name_prefix
-  price_class = var.web_price_class
+  name_prefix              = local.name_prefix
+  permissions_boundary_arn = local.permissions_boundary_arn
+  log_retention_days       = var.log_retention_days
+  alarm_topic_arn          = module.foundation.ops_alerts_topic_arn
 }
 
 module "ingest" {

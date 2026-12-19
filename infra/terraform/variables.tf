@@ -61,7 +61,7 @@ variable "recordings_retention_days" {
 # ------------------------------------------------------------------ API
 
 variable "extra_cors_origins" {
-  description = "Origins allowed besides the CloudFront site, such as http://localhost:5173 in dev."
+  description = "Origins allowed besides the web app itself, such as http://localhost:5173 in dev."
   type        = list(string)
   default     = []
 }
@@ -90,13 +90,6 @@ variable "poller_reserved_concurrency" {
   description = "Set to 1 to forbid overlapping polling rounds. Needs an account concurrency limit above 10."
   type        = number
   default     = null
-}
-
-# ------------------------------------------------------------------ web
-
-variable "web_price_class" {
-  type    = string
-  default = "PriceClass_200"
 }
 
 # ------------------------------------------------------------------ team alerts

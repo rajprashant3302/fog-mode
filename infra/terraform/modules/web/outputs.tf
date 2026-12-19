@@ -2,10 +2,11 @@ output "bucket_name" {
   value = aws_s3_bucket.site.bucket
 }
 
-output "distribution_id" {
-  value = aws_cloudfront_distribution.site.id
+output "url" {
+  description = "The site's HTTPS address, with no trailing slash."
+  value       = aws_apigatewayv2_api.site.api_endpoint
 }
 
-output "url" {
-  value = "https://${aws_cloudfront_distribution.site.domain_name}"
+output "server_function_name" {
+  value = module.server.function_name
 }

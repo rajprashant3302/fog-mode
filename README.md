@@ -22,7 +22,7 @@ ingest: replayer ─────────────┤  TrainRunUpdated, Tr
                               v
                   engine: risk engine ──> SNS ──> email, Telegram
                               │
-web (CloudFront + S3) ──> API Gateway ──> ingest: trips API
+web (HTTP API + Lambda + S3) ──> API Gateway ──> ingest: trips API
                               │
           DynamoDB (Trips, TrainRuns) + S3 (recorded responses)
 ```
@@ -35,7 +35,7 @@ environment (dev, prod), in [infra/terraform](infra/terraform):
 | `foundation` | Mrinal   | Event bus, DynamoDB tables, recordings bucket, ops alerts topic, budget      |
 | `ingest`     | Mrinal   | Poller, ticker, replayer, trips API, schedules, failure alarms               |
 | `engine`     | Prashant | Risk engine, user alerts topic, Telegram notifier, dead-letter queue, alarms |
-| `web`        | Prashant | S3 bucket and CloudFront distribution for the web app                        |
+| `web`        | Prashant | S3 bucket, site-server Lambda and HTTP API for the web app                   |
 
 ## Repository layout
 
@@ -60,7 +60,7 @@ TypeScript everywhere, in one npm workspaces monorepo.
 │       ├── src/alerts/       States, push policy, messages
 │       ├── src/...           alternatives, stations, notify, storage, events, lib
 │       └── test/unit/
-├── web/                      @fogmode/web: React + Vite + Tailwind, on S3 + CloudFront
+├── web/                      @fogmode/web: React + Vite + Tailwind, served from S3 by a Lambda
 │   └── src/pages/            trip-entry (Mrinal), verdict (Prashant)
 ├── infra/
 │   ├── bootstrap/            Run once per AWS account: state bucket, GitHub OIDC roles
@@ -103,7 +103,7 @@ and [infra/README.md](infra/README.md).
 ## Run the demo
 
 1. **Put the secrets in GitHub** (environment secrets `RAILRADAR_API_KEY` and, for Telegram, `TELEGRAM_BOT_TOKEN`). Each deploy copies them to SSM Parameter Store.
-2. **Deploy:** push to `main`, or run the `Deploy` workflow. The job summary links the web app (CloudFront) and the API.
+2. **Deploy:** push to `main`, or run the `Deploy` workflow. The job summary links the web app and the API.
 3. **Create the demo trip & confirm email:**
    - Open the web app, enter both train legs, change station, passenger profile, and your email address, then submit.
    - Note the trip ID from the `/trips/<tripId>` URL.
