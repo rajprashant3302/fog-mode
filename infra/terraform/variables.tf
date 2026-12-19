@@ -1,0 +1,115 @@
+variable "environment" {
+  description = "dev or prod. Must match a GitHub environment and a bootstrap deploy role."
+  type        = string
+
+  validation {
+    condition     = contains(["dev", "prod"], var.environment)
+    error_message = "environment must be dev or prod."
+  }
+}
+
+variable "aws_region" {
+  type    = string
+  default = "ap-south-1"
+}
+
+variable "project" {
+  type    = string
+  default = "fogmode"
+}
+
+variable "github_repository" {
+  description = "Recorded as a tag on every resource."
+  type        = string
+  default     = "rajprashant3302/fog-mode"
+}
+
+# ------------------------------------------------------------------ behaviour
+
+variable "schedules_enabled" {
+  description = "Run the poller and ticker every minute. Spends RailRadar quota; needs the API key in SSM."
+  type        = bool
+  default     = false
+}
+
+variable "data_protection" {
+  description = "Table deletion protection and point-in-time recovery; keep recordings on destroy."
+  type        = bool
+  default     = false
+}
+
+variable "log_level" {
+  type    = string
+  default = "INFO"
+
+  validation {
+    condition     = contains(["DEBUG", "INFO", "WARN", "ERROR"], var.log_level)
+    error_message = "log_level must be DEBUG, INFO, WARN or ERROR."
+  }
+}
+
+variable "log_retention_days" {
+  type    = number
+  default = 14
+}
+
+variable "recordings_retention_days" {
+  type    = number
+  default = 90
+}
+
+# ------------------------------------------------------------------ API
+
+variable "extra_cors_origins" {
+  description = "Origins allowed besides the CloudFront site, such as http://localhost:5173 in dev."
+  type        = list(string)
+  default     = []
+}
+
+variable "api_throttle_rate_limit" {
+  type    = number
+  default = 20
+}
+
+variable "api_throttle_burst_limit" {
+  type    = number
+  default = 40
+}
+
+variable "create_trip_rate_limit" {
+  type    = number
+  default = 1
+}
+
+variable "create_trip_burst_limit" {
+  type    = number
+  default = 5
+}
+
+variable "poller_reserved_concurrency" {
+  description = "Set to 1 to forbid overlapping polling rounds. Needs an account concurrency limit above 10."
+  type        = number
+  default     = null
+}
+
+# ------------------------------------------------------------------ web
+
+variable "web_price_class" {
+  type    = string
+  default = "PriceClass_200"
+}
+
+# ------------------------------------------------------------------ team alerts
+
+variable "ops_alert_email" {
+  description = "Alarm and budget emails. Set through TF_VAR_ops_alert_email (GitHub secret OPS_ALERT_EMAIL)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "monthly_budget_usd" {
+  description = "Account-wide monthly budget alert. Set in one environment only; 0 for none."
+  type        = number
+  default     = 0
+}

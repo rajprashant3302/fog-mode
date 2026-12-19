@@ -6,8 +6,9 @@ Short notes on decisions that would be expensive to reverse, so nobody has to gu
 | ----------------------------------------------- | ----------------------------------------------------- |
 | [0001](0001-split-by-event-bus.md)              | Split the system, and the team, at the event bus      |
 | [0002](0002-railradar-through-one-adapter.md)   | Every RailRadar call goes through ingest's adapter    |
-| [0003](0003-ssm-for-cross-stack-names.md)       | Share resource names through SSM, not stack exports   |
-| [0004](0004-typescript-and-sam-with-esbuild.md) | TypeScript everywhere; SAM templates; esbuild bundles |
+| [0003](0003-ssm-for-cross-stack-names.md)       | Share resource names through SSM (superseded by 0005) |
+| [0004](0004-typescript-and-sam-with-esbuild.md) | TypeScript everywhere; esbuild bundles (SAM: 0005)    |
+| [0005](0005-terraform-and-github-actions.md)    | Terraform and GitHub Actions; OIDC; dev then prod     |
 
 ## Adding one
 

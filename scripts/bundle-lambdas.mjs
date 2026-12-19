@@ -1,5 +1,5 @@
 // Bundles every src/handlers/<name>.ts of the service in the current folder into
-// dist/<name>/index.js: one self-contained file per Lambda, which template.yaml points at.
+// dist/<name>/index.js: one self-contained file per Lambda, which Terraform zips and deploys.
 //
 // Run through the service's build script: npm run build -w @fogmode/ingest
 // The AWS SDK v3 is left out because the Node.js Lambda runtime already provides it.
@@ -37,7 +37,7 @@ await Promise.all(
       logLevel: "warning",
     });
     // The service's package.json says "type": "module". This marks the bundle as CommonJS, so it
-    // loads the same in Lambda, in `sam local invoke` and in Node on your machine.
+    // loads the same in Lambda and in Node on your machine.
     await writeFile(path.join(functionDir, "package.json"), '{ "type": "commonjs" }\n');
   }),
 );

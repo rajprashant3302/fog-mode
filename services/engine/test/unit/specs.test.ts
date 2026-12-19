@@ -1,8 +1,4 @@
-/**
- * Behaviour still to build, written down as tests. it.fails() passes while the code throws
- * NotImplementedError. Once the code works the test passes, it.fails() reports a failure, and
- * you change it.fails to it.
- */
+/** The engine's core rules, written down as tests: transfer time T, P_miss and the alert bands. */
 import type { AlertState } from "@fogmode/contracts";
 import { describe, expect, it } from "vitest";
 import { nextState } from "../../src/alerts/states";

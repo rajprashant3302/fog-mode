@@ -165,6 +165,17 @@ describe("router", () => {
   });
 });
 
+describe("publicTrip", () => {
+  it("masks the email and the Telegram chat id", async () => {
+    const { publicTrip } = await import("../../src/handlers/trips-api");
+    const trip = { contact: { email: "rider@example.com", telegramChatId: "123456789" } } as Trip;
+    expect(publicTrip(trip).contact).toEqual({
+      email: "r***@example.com",
+      telegramChatId: "***789",
+    });
+  });
+});
+
 describe("POST /trips", () => {
   it("checks both legs, works out start dates, and watches both runs", async () => {
     const { route } = setup();
@@ -181,6 +192,13 @@ describe("POST /trips", () => {
     });
     expect(trip.reference.alternatives.map((a) => a.trainNumber)).toEqual(["15010"]);
     expect(trip.expiresAt).toBe(Date.parse("2026-12-20T06:00:00+05:30") / 1000);
+    // The response masks contact details; the saved trip keeps them for the engine.
+    expect(trip.contact).toEqual({ email: "r***@example.com", telegramChatId: null });
+    const saved = ddb
+      .commandCalls(PutCommand)
+      .map((c) => c.args[0].input.Item ?? {})
+      .find((item) => item.tripId === "trip-1" && item.legs);
+    expect(saved?.contact).toEqual({ email: "rider@example.com", telegramChatId: null });
 
     const states = ddb.commandCalls(PutCommand).map((c) => c.args[0].input.Item ?? {});
     expect(

@@ -14,6 +14,8 @@ const write = {
   alertState: "AT_RISK" as const,
   pushCount: 2,
   expectedPushCount: 1,
+  expectedAlertState: "WATCH" as const,
+  expectedUpdatedAt: "2026-12-18T21:00:00+05:30",
 };
 
 beforeEach(() => {
@@ -31,7 +33,29 @@ describe("TripsStore.writeVerdict", () => {
       .split(",")
       .map((part) => part.split("=")[0]?.trim());
     expect(setFields.sort()).toEqual([...ENGINE_OWNED_TRIP_FIELDS].sort());
-    expect(input?.ConditionExpression).toContain("pushCount = :expected");
+    expect(input?.ConditionExpression).toBe(
+      "attribute_exists(tripId) AND pushCount = :expectedCount AND alertState = :expectedState AND verdict.updatedAt = :expectedUpdatedAt",
+    );
+    expect(input?.ExpressionAttributeValues).toMatchObject({
+      ":expectedCount": 1,
+      ":expectedState": "WATCH",
+      ":expectedUpdatedAt": "2026-12-18T21:00:00+05:30",
+    });
+  });
+
+  it("checks for nulls on a trip's first verdict", async () => {
+    dynamo.on(UpdateCommand).resolves({});
+    await store.writeVerdict(trip.tripId, {
+      ...write,
+      expectedPushCount: 0,
+      expectedAlertState: null,
+      expectedUpdatedAt: null,
+    });
+    const input = dynamo.commandCalls(UpdateCommand)[0]?.args[0].input;
+    expect(input?.ConditionExpression).toBe(
+      "attribute_exists(tripId) AND pushCount = :expectedCount AND attribute_type(alertState, :null) AND attribute_type(verdict, :null)",
+    );
+    expect(input?.ExpressionAttributeValues?.[":null"]).toBe("NULL");
   });
 
   it("resolves false when another write moved pushCount first", async () => {

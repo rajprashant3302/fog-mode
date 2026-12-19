@@ -2,7 +2,7 @@
  * Re-evaluate every trip an event affects, and decide whether to tell the passenger.
  *
  * Trigger: EventBridge rule on the Fog Mode bus for TrainRunUpdated and TripTick
- * (RiskEngineFunction in template.yaml). Owner: Prashant.
+ * (infra/terraform/modules/engine). Owner: Prashant.
  *
  * For each event:
  *   1. Find the trips. TrainRunUpdated: TrainRunsReader.watcherTripIds(runId).
@@ -13,14 +13,19 @@
  *      D2 - A1 - T < 0.
  *   4. nextState() with hysteresis, then shouldPush().
  *   5. rankAlternatives() on the same samples.
- *   6. TripsStore.writeVerdict(), conditional on pushCount, so a retried event never pushes twice.
+ *   6. TripsStore.writeVerdict(), conditional on the trip being unchanged since it was read. If
+ *      another evaluation got there first, read it again and redo the work: nextState() gives the
+ *      same answer for the same data, so a retried or duplicate event never pushes twice.
  *   7. If the state changed, emit ConnectionRiskChanged; if push, UserAlerts.publish().
  *
  * Clock: use detail.now, never the system time, so a replayed night behaves like the real one.
- * Errors: throw, don't swallow. Lambda retries twice, then the event goes to the dead-letter
- * queue and the DLQ alarm tells the team.
+ * Errors: one trip failing doesn't stop the others; the event then fails, Lambda retries it twice
+ * (re-evaluating is safe), and then it goes to the dead-letter queue and the DLQ alarm tells the
+ * team. An alert that can't be sent after its verdict is saved is logged and counted
+ * (AlertDeliveryFailed alarm), not retried: a retry would find nothing new to send.
  */
 import { injectLambdaContext } from "@aws-lambda-powertools/logger/middleware";
+import { MetricUnit } from "@aws-lambda-powertools/metrics";
 import { logMetrics } from "@aws-lambda-powertools/metrics/middleware";
 import { captureLambdaHandler } from "@aws-lambda-powertools/tracer/middleware";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
@@ -49,7 +54,7 @@ import { connectionRiskChanged } from "../events/details";
 import { EventPublisher } from "../events/publisher";
 import { minutesBetween, parseIso, toIstIso } from "../lib/clock";
 import { getSettings } from "../lib/config";
-import { logger, metrics, tracer } from "../lib/observability";
+import { logger, METRIC, metrics, tracer } from "../lib/observability";
 import { findStop } from "../model/arrival";
 import { simulateConnection } from "../model/simulate";
 import { UserAlerts } from "../notify/sns";
@@ -134,27 +139,81 @@ function resolveFinalState(
   return gapMin >= transferP50 ? "MADE" : "MISSED";
 }
 
+/** Tries before giving up when other evaluations keep changing the trip first. */
+export const MAX_WRITE_ATTEMPTS = 3;
+
+/** Log and count a failure to reach the passenger; the alarm on the metric tells the team. */
+function deliveryFailed(what: string, tripId: string, error: unknown): void {
+  metrics.addMetric(METRIC.alertDeliveryFailed, MetricUnit.Count, 1);
+  logger.error(`Could not send ${what}`, { tripId, error });
+}
+
+/**
+ * Newly observed data in this round: a live or phone report produced at this moment. Either leg
+ * counts, since the poller reports both legs of a trip in the same round.
+ */
+function isFreshReport(update: TrainRunUpdated | null, now: Date): boolean {
+  return (
+    update !== null &&
+    (update.source === "live" || update.source === "phone") &&
+    update.observedAt !== null &&
+    parseIso(update.now).getTime() === now.getTime()
+  );
+}
+
+type Outcome = "written" | "skipped" | "conflict";
+
+/**
+ * Evaluate one trip, reading it again if another evaluation changed it first.
+ * runOverride: the TrainRunUpdated being handled, or undefined for a TripTick, which never
+ * escalates on its own.
+ */
 async function evaluateTrip(
   tripId: string,
   now: Date,
-  freshReport: boolean,
   runOverride: TrainRunUpdated | undefined,
   deps: EngineDeps,
 ): Promise<boolean> {
+  for (let attempt = 1; attempt <= MAX_WRITE_ATTEMPTS; attempt += 1) {
+    const outcome = await evaluateOnce(tripId, now, runOverride, deps);
+    if (outcome !== "conflict") return outcome === "written";
+    logger.info("Trip changed while it was evaluated; reading it again", { tripId, attempt });
+  }
+  logger.warn("Trip kept changing; leaving it to the next event", { tripId });
+  return false;
+}
+
+async function evaluateOnce(
+  tripId: string,
+  now: Date,
+  runOverride: TrainRunUpdated | undefined,
+  deps: EngineDeps,
+): Promise<Outcome> {
   const trip = await deps.trips.get(tripId);
-  if (!trip) return false;
+  if (!trip) return "skipped";
 
   const nowIso = toIstIso(now);
 
-  // First evaluation: subscribe passenger email if provided.
-  if (trip.alertState === null && trip.contact.email) {
-    await deps.alerts.subscribeEmail(trip.tripId, trip.contact.email);
+  // A late retry of an older event never replaces a newer verdict.
+  if (trip.verdict && parseIso(trip.verdict.updatedAt).getTime() > now.getTime()) {
+    return "skipped";
   }
 
-  // Idempotency guard: if this exact moment was already evaluated, never re-send alerts.
-  if (trip.verdict?.updatedAt === nowIso) {
-    return false;
+  // First evaluation: subscribe the passenger's email. Safe to repeat, and never blocks the
+  // verdict: the page still works without email alerts.
+  if (trip.alertState === null && trip.contact.email) {
+    try {
+      await deps.alerts.subscribeEmail(trip.contact.email);
+    } catch (error) {
+      deliveryFailed("the email subscription", trip.tripId, error);
+    }
   }
+
+  const expected = {
+    expectedPushCount: trip.pushCount,
+    expectedAlertState: trip.alertState,
+    expectedUpdatedAt: trip.verdict?.updatedAt ?? null,
+  };
 
   const [leg1, leg2] = trip.legs;
   const leg1Update =
@@ -165,6 +224,9 @@ async function evaluateTrip(
     runOverride?.runId === leg2.runId
       ? runOverride
       : ((await deps.trainRuns.getState(leg2.runId))?.lastUpdate ?? null);
+
+  const freshReport =
+    runOverride !== undefined && (isFreshReport(leg1Update, now) || isFreshReport(leg2Update, now));
 
   const sim = simulateConnection({ trip, leg1Update, leg2Update, now });
   const sourceLine = formatSourceLine(leg1Update, now);
@@ -181,13 +243,13 @@ async function evaluateTrip(
       alternatives: trip.verdict?.alternatives ?? [],
     };
     const nextAlertState: AlertState = trip.alertState ?? "ON_TRACK";
-    await deps.trips.writeVerdict(trip.tripId, {
+    const wrote = await deps.trips.writeVerdict(trip.tripId, {
       verdict,
       alertState: nextAlertState,
       pushCount: trip.pushCount,
-      expectedPushCount: trip.pushCount,
+      ...expected,
     });
-    return true;
+    return wrote ? "written" : "conflict";
   }
 
   const ranking = rankAlternativesDetailed(trip.reference.alternatives, sim.readyAtSamples);
@@ -255,13 +317,9 @@ async function evaluateTrip(
     verdict,
     alertState: nextAlertState,
     pushCount: nextPushCount,
-    expectedPushCount: trip.pushCount,
+    ...expected,
   });
-
-  if (!wrote) {
-    logger.info("Skipping duplicate or concurrent verdict write", { tripId: trip.tripId });
-    return false;
-  }
+  if (!wrote) return "conflict";
 
   if (stateChanged || recommendedChanged) {
     const detail = connectionRiskChanged({
@@ -277,31 +335,41 @@ async function evaluateTrip(
       alternatives: contractAlts,
       push,
     });
-    await deps.publisher.publish(DETAIL_TYPE.connectionRiskChanged, [detail]);
+    // The verdict is saved, so these go out at most once. Each channel is tried on its own.
+    try {
+      await deps.publisher.publish(DETAIL_TYPE.connectionRiskChanged, [detail]);
+    } catch (error) {
+      deliveryFailed("the ConnectionRiskChanged event", trip.tripId, error);
+    }
 
     if (push) {
       const msg = renderMessage(detail);
       if (trip.contact.email) {
-        await deps.alerts.publish({
-          tripId: trip.tripId,
-          channel: "email",
-          subject: msg.subject,
-          text: msg.text,
-        });
+        await deps.alerts
+          .publish({
+            tripId: trip.tripId,
+            channel: "email",
+            subject: msg.subject,
+            text: msg.text,
+            email: trip.contact.email,
+          })
+          .catch((error: unknown) => deliveryFailed("the email alert", trip.tripId, error));
       }
       if (trip.contact.telegramChatId) {
-        await deps.alerts.publish({
-          tripId: trip.tripId,
-          channel: "telegram",
-          subject: msg.subject,
-          text: msg.text,
-          telegramChatId: trip.contact.telegramChatId,
-        });
+        await deps.alerts
+          .publish({
+            tripId: trip.tripId,
+            channel: "telegram",
+            subject: msg.subject,
+            text: msg.text,
+            telegramChatId: trip.contact.telegramChatId,
+          })
+          .catch((error: unknown) => deliveryFailed("the Telegram alert", trip.tripId, error));
       }
     }
   }
 
-  return true;
+  return "written";
 }
 
 export async function processIngestEvent(
@@ -313,12 +381,21 @@ export async function processIngestEvent(
       const detail = event.detail;
       logger.appendKeys({ runId: detail.runId, source: detail.source });
       const now = parseIso(detail.now);
-      const freshReport =
-        (detail.source === "live" || detail.source === "phone") && detail.observedAt !== null;
       const tripIds = await deps.trainRuns.watcherTripIds(detail.runId);
       let evaluated = 0;
+      const failed: string[] = [];
+      // One broken trip must not keep the others on this train from their verdicts.
       for (const tripId of tripIds) {
-        if (await evaluateTrip(tripId, now, freshReport, detail, deps)) evaluated += 1;
+        try {
+          if (await evaluateTrip(tripId, now, detail, deps)) evaluated += 1;
+        } catch (error) {
+          failed.push(tripId);
+          logger.error("Trip evaluation failed", { tripId, error });
+        }
+      }
+      if (failed.length > 0) {
+        // Fail the event so Lambda retries it; trips already evaluated are evaluated again safely.
+        throw new Error(`${failed.length} of ${tripIds.length} trips failed: ${failed.join(", ")}`);
       }
       return { evaluated };
     }
@@ -326,7 +403,7 @@ export async function processIngestEvent(
       const detail = event.detail;
       logger.appendKeys({ tripId: detail.tripId });
       const now = parseIso(detail.now);
-      const didEvaluate = await evaluateTrip(detail.tripId, now, false, undefined, deps);
+      const didEvaluate = await evaluateTrip(detail.tripId, now, undefined, deps);
       return { evaluated: didEvaluate ? 1 : 0 };
     }
     default:

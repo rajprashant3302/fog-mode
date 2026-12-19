@@ -23,18 +23,23 @@ ingest: trips API (phone fix) ──┤   TrainRunUpdated with source "phone"
                                 └─ push ─> SNS user alerts ──> email
                                                          └──> engine: telegram notifier
 
-web (Amplify) ──> API Gateway HTTP API ──> ingest: trips API ──> Trips, TrainRuns tables
+web (CloudFront + S3) ──> API Gateway HTTP API ──> ingest: trips API ──> Trips, TrainRuns tables
 ```
 
-## Stacks
+## Infrastructure
 
-| Stack                    | Owner    | Resources                                                                                                   |
-| ------------------------ | -------- | ----------------------------------------------------------------------------------------------------------- |
-| `fogmode-<stage>-shared` | Mrinal   | Event bus, Trips and TrainRuns tables, recordings bucket, ops alerts topic, SSM parameters with their names |
-| `fogmode-<stage>-ingest` | Mrinal   | Poller, ticker, replayer, trips API Lambdas; schedules; HTTP API; alarms                                    |
-| `fogmode-<stage>-engine` | Prashant | Risk engine and Telegram notifier Lambdas; user alerts topic; dead-letter queue; alarms                     |
+One Terraform root per environment (`dev`, `prod`), in [`infra/terraform`](../infra/terraform),
+built from four modules ([ADR 0005](adr/0005-terraform-and-github-actions.md)):
 
-The service stacks read the shared names from SSM, never from each other ([ADR 0003](adr/0003-ssm-for-cross-stack-names.md)).
+| Module       | Owner    | Resources                                                                               |
+| ------------ | -------- | --------------------------------------------------------------------------------------- |
+| `foundation` | Mrinal   | Event bus, Trips and TrainRuns tables, recordings bucket, ops alerts topic, budget      |
+| `ingest`     | Mrinal   | Poller, ticker, replayer, trips API Lambdas; schedules; HTTP API; alarms                |
+| `engine`     | Prashant | Risk engine and Telegram notifier Lambdas; user alerts topic; dead-letter queue; alarms |
+| `web`        | Prashant | Site bucket, CloudFront distribution with security headers and SPA routing              |
+
+The modules take each other's names and ARNs as inputs. Every resource is named
+`fogmode-<stage>-…`, which the deploy roles and the workloads' permissions boundary rely on.
 
 ## Data
 
@@ -96,9 +101,15 @@ alarms on the ops alerts topic.
 
 ## Security
 
-- Secrets (RailRadar key, Telegram bot token) live in SSM Parameter Store as SecureStrings.
+- Secrets (RailRadar key, Telegram bot token) live in GitHub environment secrets; each deploy
+  copies them to SSM Parameter Store as SecureStrings. They never enter Terraform state.
+- GitHub Actions reaches AWS through OIDC roles, never stored keys. Pull requests get a read-only
+  role; each environment's deploy role is usable only from that GitHub environment, and can only
+  create roles that carry the environment's permissions boundary.
 - Each Lambda has its own role with only the actions it needs. The engine can update only the
   three trip fields it owns.
+- The site is served over HTTPS only, with a strict Content-Security-Policy, HSTS and no framing.
+  The trips API masks contact details in what it returns, and is rate limited.
 - The recordings bucket blocks public access and refuses plain HTTP. Tables and queues are
   encrypted at rest.
 - Raw phone coordinates are never stored: only the position snapped to the route.

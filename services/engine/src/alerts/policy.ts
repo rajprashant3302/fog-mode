@@ -5,12 +5,13 @@
  *   - Push on entering AT_RISK, LIKELY_MISSED, or MISSED.
  *   - One good-news push when the trip drops from AT_RISK or LIKELY_MISSED back to WATCH or ON_TRACK.
  *   - Inside DECISION_WINDOW_MS of the decision deadline, lower the bar (WATCH also pushes).
- *   - Push when the recommended next train (alternatives[0].trainNumber) changes after initial eval.
+ *   - While AT_RISK or LIKELY_MISSED, push when the recommended next train
+ *     (alternatives[0].trainNumber) changes. In calmer states the plan B doesn't matter yet, and
+ *     a push there would only use up the budget before it counts.
  *   - WATCH alone outside the decision window never pushes: the verdict page shows it.
  *   - Never push twice for the same evaluated snapshot (alreadyEvaluatedSameMoment).
  */
 import type { AlertState } from "@fogmode/contracts";
-import { FINAL_STATES } from "./states";
 
 export const MAX_PUSHES_PER_TRIP = 4;
 export const DECISION_WINDOW_MS = 30 * 60_000;
@@ -40,7 +41,10 @@ export function shouldPush(input: PushInput): boolean {
   const stateChanged = previous !== current;
   const prevRec = input.previousRecommendedTrain ?? null;
   const currRec = input.recommendedTrain ?? null;
-  const recommendedChanged = previous !== null && !FINAL_STATES.has(current) && prevRec !== currRec;
+  const recommendedChanged =
+    previous !== null &&
+    (current === "AT_RISK" || current === "LIKELY_MISSED") &&
+    prevRec !== currRec;
 
   if (!stateChanged) {
     return recommendedChanged;

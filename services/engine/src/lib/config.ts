@@ -1,4 +1,4 @@
-/** Settings for the engine Lambdas, read from the environment that template.yaml sets. */
+/** Settings for the engine Lambdas, read from the environment that infra/terraform/modules/engine sets. */
 
 export interface Settings {
   stage: string;

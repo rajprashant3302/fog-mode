@@ -53,7 +53,7 @@ export const ALERT_STATES = [
 
 export type PersonFactor = Trip["personFactor"];
 
-/** The only trip fields the engine writes. IAM enforces the same list (services/engine/template.yaml). */
+/** The only trip fields the engine writes. IAM enforces the same list (infra/terraform/modules/engine). */
 export const ENGINE_OWNED_TRIP_FIELDS = [
   "verdict",
   "alertState",

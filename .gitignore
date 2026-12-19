@@ -3,9 +3,19 @@ node_modules/
 
 # Build output
 dist/
-.aws-sam/
 *.tsbuildinfo
 coverage/
+
+# Terraform: state lives in S3, never here. Keep .terraform.lock.hcl committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+plan.txt
+crash.log
+infra/terraform/.build/
+backend_override.tf
 
 # Environment files and secrets (keep the examples)
 .env

@@ -4,7 +4,7 @@ import { VerdictPage } from "../pages/verdict/VerdictPage";
 import { Layout } from "./Layout";
 import { NotFoundPage } from "./NotFoundPage";
 
-/** Amplify needs a rewrite of unknown paths to /index.html for these routes: see docs/runbook.md. */
+/** CloudFront serves /index.html for these paths (infra/terraform/modules/web/spa-routes.js). */
 export const router = createBrowserRouter([
   {
     element: <Layout />,

@@ -6,7 +6,7 @@
  *
  * Trigger: invoked by hand. Owner: Mrinal.
  *
- *   aws lambda invoke --function-name fogmode-dev-replayer \
+ *   aws lambda invoke --function-name fogmode-dev-replayer --cli-read-timeout 0 \
  *     --cli-binary-format raw-in-base64-out --payload file://replay.json out.json
  *
  * replay.json:

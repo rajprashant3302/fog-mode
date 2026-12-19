@@ -25,8 +25,7 @@ src/
 ├── notify/                     SNS user alerts and the Telegram Bot API
 ├── events/                     ConnectionRiskChanged builder and EventBridge publisher
 └── lib/                        Settings, IST clock, Powertools instances, notImplemented
-test/unit/                      Vitest; specs.test.ts lists behaviour still to build
-template.yaml                   SAM stack
+test/unit/                      Vitest
 ```
 
 ## Develop
@@ -39,15 +38,11 @@ npm test -w @fogmode/engine
 npm run typecheck -w @fogmode/engine
 ```
 
-Until ingest emits real events, test against `contracts/examples/*.json` with `loadExample` from
-`@fogmode/contracts/testing`. Tests written with `it.fails(...)` describe behaviour still to
-build: change them to `it` once the code works.
+Test against `contracts/examples/*.json` with `loadExample` from `@fogmode/contracts/testing`.
 
 ## Deploy
 
-```powershell
-./scripts/deploy.ps1 -Stack engine
-```
-
-The shared stack must be deployed first. The engine can write only `verdict`, `alertState` and
-`pushCount` on a trip: IAM enforces it (`WriteVerdictFieldsOnly` in `template.yaml`).
+Every push to `main` deploys dev, then prod after approval
+([docs/runbook.md](../../docs/runbook.md)). The resources are in
+[infra/terraform/modules/engine](../../infra/terraform/modules/engine). The engine can write only
+`verdict`, `alertState` and `pushCount` on a trip: its IAM policy enforces it.

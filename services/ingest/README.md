@@ -32,7 +32,6 @@ src/
 test/
 ├── fixtures/railradar.ts     A fake RailRadar that answers by URL
 └── unit/                     Vitest, with AWS mocked by aws-sdk-client-mock
-template.yaml                 SAM stack
 ```
 
 ## How a trip is created
@@ -45,7 +44,9 @@ template.yaml                 SAM stack
 5. Seed both runs' state and start polling them, save the trip, and emit a first
    `TrainRunUpdated` per run so the engine gives a verdict within seconds.
 
-About ten RailRadar calls per trip; then each run costs one call per poll.
+About ten RailRadar calls per trip; then each run costs one call per poll. Calls time out after
+5 s and retry only while the Lambda still has time: creation answers 503 `UPSTREAM_UNAVAILABLE`
+before API Gateway's 30 s limit, and a poll round always saves and publishes what it has.
 
 ## Develop
 
@@ -59,9 +60,7 @@ npm run typecheck -w @fogmode/ingest
 
 ## Deploy
 
-```powershell
-./scripts/deploy.ps1 -Stack ingest
-```
-
-The shared stack must be deployed first. The poller and ticker schedules start `DISABLED`; see
+Every push to `main` deploys dev, then prod after approval. The resources are in
+[infra/terraform/modules/ingest](../../infra/terraform/modules/ingest). The poller and ticker
+schedules start off (`schedules_enabled = false` in `infra/terraform/envs/*.tfvars`); see
 [docs/runbook.md](../../docs/runbook.md) to turn them on.

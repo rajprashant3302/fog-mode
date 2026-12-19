@@ -10,6 +10,9 @@ import { RailRadarError } from "./errors";
 
 export type JsonObject = Record<string, unknown>;
 
+/** A healthy RailRadar answers in well under a second; past this, give up and maybe retry. */
+export const REQUEST_TIMEOUT_MS = 5000;
+
 // Train numbers can contain spaces and "/", such as "7-SPL 1".
 const enc = encodeURIComponent;
 
@@ -29,7 +32,7 @@ export class RailRadarClient {
   constructor(options: RailRadarClientOptions) {
     this.apiKey = options.apiKey;
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.timeoutMs = options.timeoutMs ?? 8000;
+    this.timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
     this.fetchImpl = options.fetch ?? fetch;
   }
 

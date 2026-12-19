@@ -15,7 +15,8 @@ Both follow the same layout:
 ├── src/handlers/   One file per Lambda, bundled to dist/<name>/index.js
 ├── src/lib/        Settings, clock, Powertools instances
 ├── src/...         Domain modules, each with unit tests
-├── test/unit/      Vitest
-├── template.yaml   SAM stack
-└── samconfig.toml  Deploy settings per stage
+└── test/unit/      Vitest
 ```
+
+Their AWS resources are Terraform modules in [infra/terraform/modules](../infra/terraform/modules):
+`ingest` and `engine`, on top of `foundation` (bus, tables, bucket) and `web`.

@@ -4,7 +4,7 @@
  * When RailRadar goes quiet, no TrainRunUpdated arrives, but the clock still moves towards the
  * connection. The tick lets the engine widen its estimate and notice the decision deadline.
  *
- * Trigger: EventBridge Scheduler, every minute (TickerFunction in template.yaml). Owner: Mrinal.
+ * Trigger: EventBridge Scheduler, every minute (infra/terraform/modules/ingest/schedules.tf). Owner: Mrinal.
  */
 import { injectLambdaContext } from "@aws-lambda-powertools/logger/middleware";
 import { logMetrics } from "@aws-lambda-powertools/metrics/middleware";

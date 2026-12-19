@@ -45,6 +45,22 @@ describe("shouldPush", () => {
     ).toBe(true);
   });
 
+  it("doesn't spend a push on a new recommended train while the connection looks fine", () => {
+    for (const state of ["ON_TRACK", "WATCH"] as const) {
+      expect(
+        shouldPush({
+          previous: state,
+          current: state,
+          previousRecommendedTrain: "54321",
+          recommendedTrain: "54329",
+          pushCount: 0,
+          now,
+          decideBy: farDecideBy,
+        }),
+      ).toBe(false);
+    }
+  });
+
   it("never pushes for WATCH outside the decision window unless recommended train changed", () => {
     expect(
       shouldPush({

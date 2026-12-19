@@ -1,4 +1,4 @@
-/** Settings for the ingest Lambdas, read from the environment that template.yaml sets. */
+/** Settings for the ingest Lambdas, read from the environment that infra/terraform/modules/ingest sets. */
 
 export const RAILRADAR_BASE_URL = "https://api.railradar.in/v1";
 

@@ -146,9 +146,9 @@ export function toTrainRunUpdated(state: RunState, now: Date): TrainRunUpdated {
     observedAt,
     delayMinutes: phone?.delayMinutes ?? state.delayMinutes,
     lastStation,
-    stops: lastStation
-      ? state.stops.filter((s) => s.sequence >= lastStation.sequence)
-      : state.stops,
+    // Every halting stop, passed ones included: the engine needs the change station's actual
+    // times to decide MADE or MISSED after both trains have moved on.
+    stops: state.stops,
     exceptions: state.exceptions,
     error: state.lastError
       ? { ...state.lastError, consecutiveFailures: Math.max(1, state.consecutiveFailures) }

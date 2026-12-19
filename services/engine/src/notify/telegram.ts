@@ -7,6 +7,8 @@ export class TelegramError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    /** On 429, how long Telegram asks us to wait (parameters.retry_after). */
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
   }
@@ -33,6 +35,15 @@ export async function sendTelegramMessage(
     );
   }
   if (!response.ok) {
-    throw new TelegramError(`Telegram answered HTTP ${response.status}`, response.status);
+    const body: unknown = await response.json().catch(() => undefined);
+    const retryAfter =
+      typeof body === "object" && body !== null && "parameters" in body
+        ? (body.parameters as { retry_after?: unknown } | null)?.retry_after
+        : undefined;
+    throw new TelegramError(
+      `Telegram answered HTTP ${response.status}`,
+      response.status,
+      typeof retryAfter === "number" ? retryAfter : undefined,
+    );
   }
 }

@@ -51,7 +51,8 @@ describe("run state", () => {
       error: null,
       lastStation: { code: "MID" },
     });
-    expect(event.stops.map((s) => s.code)).toEqual(["MID", "CHG"]);
+    // Passed stops stay in, so the change station is never lost.
+    expect(event.stops.map((s) => s.code)).toEqual(["AAA", "MID", "CHG"]);
   });
 
   it("keeps the last good data when a poll fails, and says so", () => {

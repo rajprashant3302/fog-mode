@@ -1,0 +1,161 @@
+# Deploys one environment. Called by deploy.yml with the Lambda bundles it built. The job runs in
+# the GitHub environment of the same name: that picks its role, its secrets and (for prod) its
+# required reviewers.
+name: Deploy environment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TERRAFORM_VERSION: "~1.16.0"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.outputs.outputs.web_url }}
+    # Never two applies on one state, and never cancel one half-way.
+    concurrency:
+      group: terraform-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_VAR_ops_alert_email: ${{ secrets.OPS_ALERT_EMAIL }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+
+      - name: Use the Lambda bundles built for this commit
+        uses: actions/download-artifact@v5
+        with:
+          name: lambda-bundles
+          path: services
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: deploy-${{ inputs.environment }}-${{ github.run_id }}
+          role-duration-seconds: 7200
+
+      # Before the apply, so no new Lambda ever runs without its keys. Values go GitHub -> SSM
+      # directly and never enter Terraform state. Unchanged values are left alone.
+      - name: Sync secrets to SSM Parameter Store
+        env:
+          RAILRADAR_API_KEY: ${{ secrets.RAILRADAR_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          sync() {
+            local name="$1" value="$2" current
+            if [ -z "$value" ]; then
+              echo "::warning::$3 is not set in the $ENVIRONMENT environment's secrets; $name left as is."
+              return
+            fi
+            current="$(aws ssm get-parameter --name "$name" --with-decryption --query Parameter.Value --output text 2>/dev/null || true)"
+            if [ "$current" = "$value" ]; then
+              echo "$name is up to date."
+            else
+              aws ssm put-parameter --name "$name" --type SecureString --value "$value" --overwrite > /dev/null
+              echo "$name updated."
+            fi
+          }
+          sync "/fogmode/$ENVIRONMENT/railradar-api-key" "$RAILRADAR_API_KEY" RAILRADAR_API_KEY
+          sync "/fogmode/$ENVIRONMENT/telegram-bot-token" "$TELEGRAM_BOT_TOKEN" TELEGRAM_BOT_TOKEN
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init
+        working-directory: infra/terraform
+        run: >-
+          terraform init
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=fogmode/$ENVIRONMENT/terraform.tfstate"
+          -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: terraform plan
+        working-directory: infra/terraform
+        run: terraform plan -var-file="envs/$ENVIRONMENT.tfvars" -out=tfplan
+
+      - name: terraform apply
+        working-directory: infra/terraform
+        run: terraform apply -auto-approve tfplan
+
+      - name: Read outputs
+        id: outputs
+        working-directory: infra/terraform
+        run: |
+          {
+            echo "web_url=$(terraform output -raw web_url)"
+            echo "api_url=$(terraform output -raw trips_api_url)"
+            echo "bucket=$(terraform output -raw web_bucket_name)"
+            echo "distribution=$(terraform output -raw web_distribution_id)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build the web app against this environment's API
+        env:
+          VITE_API_BASE_URL: ${{ steps.outputs.outputs.api_url }}
+        run: npm run build -w @fogmode/web
+
+      # Hashed assets are immutable; everything else is revalidated on every visit. Old assets are
+      # kept, so a page loaded before the deploy can still fetch its chunks.
+      - name: Upload the web app
+        env:
+          BUCKET: ${{ steps.outputs.outputs.bucket }}
+          DISTRIBUTION: ${{ steps.outputs.outputs.distribution }}
+        run: |
+          aws s3 sync web/dist/assets "s3://$BUCKET/assets" --cache-control "public,max-age=31536000,immutable"
+          aws s3 sync web/dist "s3://$BUCKET" --exclude "assets/*" --delete --cache-control "no-cache"
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths "/*" --query Invalidation.Id --output text
+
+      # Spends no RailRadar quota: the API rejects the empty body before calling anything.
+      - name: Smoke test
+        env:
+          WEB_URL: ${{ steps.outputs.outputs.web_url }}
+          API_URL: ${{ steps.outputs.outputs.api_url }}
+        run: |
+          retry() { for i in 1 2 3 4 5 6; do "$@" && return 0; echo "Retrying in 10 s ($i)"; sleep 10; done; return 1; }
+
+          api_rejects_bad_input() {
+            code="$(curl -sS -o body.json -D headers.txt -w '%{http_code}' -X POST "${API_URL%/}/trips" \
+              -H 'content-type: application/json' -H "origin: $WEB_URL" --data '{}')"
+            [ "$code" = 400 ] && grep -q VALIDATION_ERROR body.json \
+              && grep -qi "^access-control-allow-origin: $WEB_URL" headers.txt
+          }
+          site_serves_app() { curl -fsS "$WEB_URL/" | grep -q 'id="root"'; }
+          site_serves_routes() { curl -fsS "$WEB_URL/trips/smoke-test" | grep -q 'id="root"'; }
+
+          retry api_rejects_bad_input || { echo "::error::API check failed"; cat headers.txt body.json; exit 1; }
+          retry site_serves_app || { echo "::error::The site did not serve the app"; exit 1; }
+          retry site_serves_routes || { echo "::error::Client-side routes did not serve the app"; exit 1; }
+          echo "Smoke test passed."
+
+      - name: Summary
+        env:
+          WEB_URL: ${{ steps.outputs.outputs.web_url }}
+          API_URL: ${{ steps.outputs.outputs.api_url }}
+        run: |
+          {
+            echo "### Deployed \`$ENVIRONMENT\` at \`${GITHUB_SHA::7}\`"
+            echo "- Web app: $WEB_URL"
+            echo "- Trips API: $API_URL"
+          } >> "$GITHUB_STEP_SUMMARY"

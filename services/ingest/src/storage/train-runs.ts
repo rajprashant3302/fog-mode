@@ -161,10 +161,12 @@ export class TrainRunsRepository {
     );
   }
 
+  /** Strongly consistent, so a watch removed a moment ago is never counted. */
   async watcherTripIds(runId: string): Promise<string[]> {
     const response = await this.db.send(
       new QueryCommand({
         TableName: this.tableName,
+        ConsistentRead: true,
         KeyConditionExpression: "pk = :pk AND begins_with(sk, :watch)",
         ExpressionAttributeValues: { ":pk": runPk(runId), ":watch": "WATCH#" },
         ProjectionExpression: "tripId",

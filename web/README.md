@@ -1,6 +1,8 @@
 # Web app (`@fogmode/web`)
 
-React + Vite + TypeScript + Tailwind CSS v4, hosted on Amplify (`amplify.yml` at the repository root).
+React + Vite + TypeScript + Tailwind CSS v4, hosted on S3 behind CloudFront
+([infra/terraform/modules/web](../infra/terraform/modules/web)). Every deploy builds it against
+that environment's API and uploads it.
 
 ```text
 src/
@@ -21,8 +23,9 @@ Tailwind utilities only: no hand-written CSS files. The colours are tokens in
 
 ## Develop
 
-Copy `.env.example` to `.env.local` and set `VITE_API_BASE_URL` to the ingest stack's
-`TripsApiUrl` output.
+Copy `.env.example` to `.env.local` and set `VITE_API_BASE_URL` to the dev API, the
+`trips_api_url` output of `./scripts/infra.ps1 -Action output -Environment dev`. The dev API
+allows `http://localhost:5173`.
 
 ```powershell
 npm run dev -w @fogmode/web

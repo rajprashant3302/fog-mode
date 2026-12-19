@@ -224,9 +224,10 @@ export function VerdictPage() {
       {/* SNS email confirmation reminder & Telegram chat note */}
       {trip.contact.email && (
         <div className="rounded-xl border border-watch bg-watch-soft px-4 py-3 text-sm text-watch">
-          <strong className="font-semibold">Confirm your SNS email:</strong> AWS sent a confirmation
-          email to <span className="font-medium underline">{trip.contact.email}</span> — you must
-          accept it before alerts arrive.
+          <strong className="font-semibold">Check your email:</strong> the first time an address is
+          used, AWS sends a confirmation link to{" "}
+          <span className="font-medium underline">{trip.contact.email}</span>. Accept it before
+          alerts can arrive; you only do this once.
         </div>
       )}
       {trip.contact.telegramChatId && (

@@ -1,0 +1,122 @@
+# terraform plan, read-only: on every pull request that can change infrastructure (both
+# environments, posted as a PR comment), or by hand from the Actions tab.
+name: Terraform plan
+
+on:
+  pull_request:
+    paths:
+      - infra/terraform/**
+      - services/*/src/**
+      - services/*/package.json
+      - contracts/**
+      - package-lock.json
+      - .github/workflows/plan.yml
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to plan
+        type: choice
+        options: [dev, prod]
+        default: dev
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: plan-${{ github.event.pull_request.number || github.ref }}-${{ inputs.environment || 'all' }}
+  cancel-in-progress: true
+
+env:
+  TERRAFORM_VERSION: "~1.16.0"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  plan:
+    name: Plan ${{ matrix.environment }}
+    # Forks and Dependabot get no AWS access.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.environment) || '["dev","prod"]') }}
+    env:
+      TF_VAR_ops_alert_email: ${{ secrets.OPS_ALERT_EMAIL }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Bundle Lambdas (Terraform zips them)
+        run: npm run build -w @fogmode/ingest -w @fogmode/engine
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: plan-${{ matrix.environment }}-${{ github.run_id }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init
+        working-directory: infra/terraform
+        run: >-
+          terraform init
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=fogmode/${{ matrix.environment }}/terraform.tfstate"
+          -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: terraform plan
+        id: plan
+        working-directory: infra/terraform
+        run: |
+          set +e
+          terraform plan -no-color -detailed-exitcode -var-file="envs/${{ matrix.environment }}.tfvars" -out=tfplan
+          code=$?
+          set -e
+          if [ "$code" -eq 1 ]; then exit 1; fi
+          terraform show -no-color tfplan > plan.txt
+          echo "changes=$([ "$code" -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Terraform plan: ${{ matrix.environment }}"
+            echo '```'
+            grep -E '^Plan:|^No changes' plan.txt || echo "See the job log."
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the pull request
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+        with:
+          script: |
+            const fs = require("node:fs");
+            const env = process.env.ENVIRONMENT;
+            const marker = `<!-- terraform-plan:${env} -->`;
+            let plan = fs.readFileSync("infra/terraform/plan.txt", "utf8");
+            if (plan.length > 60000) plan = `${plan.slice(0, 60000)}\n... (truncated, see the job log)`;
+            const summary = (plan.match(/^(Plan:.*|No changes.*)$/m) ?? ["(see the log)"])[0];
+            const body = `${marker}\n### Terraform plan: \`${env}\`\n**${summary}**\n\n<details><summary>Show plan</summary>\n\n\`\`\`\n${plan}\n\`\`\`\n</details>\n\n_Commit ${context.sha.slice(0, 7)}, run [${context.runId}](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})._`;
+            const { data: comments } = await github.rest.issues.listComments({
+              ...context.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => c.body?.startsWith(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+            }

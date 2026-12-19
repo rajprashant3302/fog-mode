@@ -2,7 +2,7 @@
   "name": "@fogmode/web",
   "version": "0.1.0",
   "private": true,
-  "description": "Trip entry and verdict pages, hosted on Amplify",
+  "description": "Trip entry and verdict pages, hosted on S3 and CloudFront",
   "type": "module",
   "scripts": {
     "dev": "vite",

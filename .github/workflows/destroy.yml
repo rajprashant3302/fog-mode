@@ -1,0 +1,105 @@
+# Takes an environment down: every AWS resource Terraform made, including its data. By hand only,
+# with the environment's name typed to confirm; prod also needs its reviewers' approval.
+# The bootstrap (state bucket, GitHub roles) stays; remove it with scripts/infra.ps1 if ever needed.
+name: Destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to destroy
+        type: choice
+        options: [dev, prod]
+      confirm:
+        description: Type the environment name again to confirm
+        type: string
+        required: true
+      delete_secrets:
+        description: Also delete its secrets from SSM (the RailRadar key and Telegram token)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TERRAFORM_VERSION: "~1.16.0"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  refuse:
+    name: Confirmation does not match
+    if: inputs.confirm != inputs.environment
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TYPED: ${{ inputs.confirm }}
+          CHOSEN: ${{ inputs.environment }}
+        run: |
+          echo "::error::Typed '$TYPED' but chose '$CHOSEN'. Nothing was destroyed."
+          exit 1
+
+  destroy:
+    name: Destroy ${{ inputs.environment }}
+    if: inputs.confirm == inputs.environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: terraform-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_VAR_ops_alert_email: ${{ secrets.OPS_ALERT_EMAIL }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Bundle Lambdas (Terraform reads them even to destroy)
+        run: npm run build -w @fogmode/ingest -w @fogmode/engine
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: destroy-${{ inputs.environment }}-${{ github.run_id }}
+          role-duration-seconds: 7200
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init
+        working-directory: infra/terraform
+        run: >-
+          terraform init
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=fogmode/$ENVIRONMENT/terraform.tfstate"
+          -backend-config="region=${{ vars.AWS_REGION }}"
+
+      # prod keeps deletion protection on its tables and its recordings bucket; lift it first.
+      # In dev this changes nothing.
+      - name: Lift data protection
+        working-directory: infra/terraform
+        run: >-
+          terraform apply -auto-approve
+          -var-file="envs/$ENVIRONMENT.tfvars" -var=data_protection=false
+          -target=module.foundation
+
+      - name: terraform destroy
+        working-directory: infra/terraform
+        run: terraform destroy -auto-approve -var-file="envs/$ENVIRONMENT.tfvars" -var=data_protection=false
+
+      - name: Delete secrets from SSM
+        if: inputs.delete_secrets
+        run: |
+          aws ssm delete-parameters --names "/fogmode/$ENVIRONMENT/railradar-api-key" "/fogmode/$ENVIRONMENT/telegram-bot-token" \
+            --query '{deleted: DeletedParameters, missing: InvalidParameters}'
+
+      - name: Summary
+        run: echo "### Destroyed \`$ENVIRONMENT\`" >> "$GITHUB_STEP_SUMMARY"

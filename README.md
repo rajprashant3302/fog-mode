@@ -22,19 +22,20 @@ ingest: replayer ─────────────┤  TrainRunUpdated, Tr
                               v
                   engine: risk engine ──> SNS ──> email, Telegram
                               │
-web (Amplify) ──> API Gateway ──> ingest: trips API
+web (CloudFront + S3) ──> API Gateway ──> ingest: trips API
                               │
           DynamoDB (Trips, TrainRuns) + S3 (recorded responses)
 ```
 
-More in [docs/architecture.md](docs/architecture.md). Three CloudFormation stacks, deployed in
-this order:
+More in [docs/architecture.md](docs/architecture.md). All of it is Terraform, one state per
+environment (dev, prod), in [infra/terraform](infra/terraform):
 
-| Stack  | Path              | Owner    | Creates                                                                         |
-| ------ | ----------------- | -------- | ------------------------------------------------------------------------------- |
-| Shared | `infra/shared`    | Mrinal   | Event bus, DynamoDB tables, recordings bucket, ops alerts topic, SSM parameters |
-| Ingest | `services/ingest` | Mrinal   | Poller, ticker, replayer, trips API, failure alarms                             |
-| Engine | `services/engine` | Prashant | Risk engine, user alerts topic, Telegram notifier, dead-letter queue            |
+| Module       | Owner    | Creates                                                                      |
+| ------------ | -------- | ---------------------------------------------------------------------------- |
+| `foundation` | Mrinal   | Event bus, DynamoDB tables, recordings bucket, ops alerts topic, budget      |
+| `ingest`     | Mrinal   | Poller, ticker, replayer, trips API, schedules, failure alarms               |
+| `engine`     | Prashant | Risk engine, user alerts topic, Telegram notifier, dead-letter queue, alarms |
+| `web`        | Prashant | S3 bucket and CloudFront distribution for the web app                        |
 
 ## Repository layout
 
@@ -52,26 +53,27 @@ TypeScript everywhere, in one npm workspaces monorepo.
 │   │   ├── src/railradar/    The only RailRadar client
 │   │   ├── src/resilience/   Retry and circuit breaker
 │   │   ├── src/...           events, location, storage, lib
-│   │   ├── test/unit/
-│   │   └── template.yaml     SAM stack
+│   │   └── test/unit/
 │   └── engine/               @fogmode/engine: decision out (Prashant)
 │       ├── src/handlers/
 │       ├── src/model/        A1, D2, T, fog factor, Monte Carlo
 │       ├── src/alerts/       States, push policy, messages
 │       ├── src/...           alternatives, stations, notify, storage, events, lib
-│       ├── test/unit/
-│       └── template.yaml
-├── web/                      @fogmode/web: React + Vite + Tailwind, hosted on Amplify
+│       └── test/unit/
+├── web/                      @fogmode/web: React + Vite + Tailwind, on S3 + CloudFront
 │   └── src/pages/            trip-entry (Mrinal), verdict (Prashant)
-├── infra/shared/             Foundation stack: bus, tables, bucket, SSM parameters
+├── infra/
+│   ├── bootstrap/            Run once per AWS account: state bucket, GitHub OIDC roles
+│   └── terraform/            Everything else, per environment (envs/dev.tfvars, prod.tfvars)
+├── .github/workflows/        CI, terraform plan, deploy, destroy
 ├── docs/                     Architecture, decision records, runbook
-├── scripts/                  Bundling and deploy scripts
-└── amplify.yml               Amplify Hosting build settings
+└── scripts/                  Bundling, Terraform and replay scripts
 ```
 
 ## Getting started
 
-Prerequisites: Node.js 24 (see `.nvmrc`), AWS CLI v2, AWS SAM CLI, an AWS account.
+Prerequisites: Node.js 24 (see `.nvmrc`). To deploy by hand: AWS CLI v2, Terraform 1.10 or later, an
+AWS account.
 
 ```powershell
 npm ci
@@ -93,20 +95,20 @@ npm run check
 
 ## Deploy
 
-See [docs/runbook.md](docs/runbook.md). In short: store the RailRadar key in SSM, then run
-`./scripts/deploy.ps1` (or `./scripts/deploy.sh` on macOS/Linux).
+GitHub Actions deploys every push to `main`: checks, then dev, then prod once a reviewer approves.
+Pull requests get a `terraform plan` for both environments as a comment. `Destroy` (run by hand)
+takes an environment down. One-time setup and everything else: [docs/runbook.md](docs/runbook.md)
+and [infra/README.md](infra/README.md).
 
 ## Run the demo
 
-1. **Store secrets once per stage** in AWS SSM Parameter Store (SecureString): `/fogmode/dev/railradar-api-key` and (if using Telegram) `/fogmode/dev/telegram-bot-token`.
-2. **Deploy all stacks and host the web app:**
-   - Run `./scripts/deploy.sh` (or `./scripts/deploy.ps1` on Windows) to deploy `shared`, `ingest`, and `engine`.
-   - Deploy `web/` via AWS Amplify with `VITE_API_BASE_URL` set to the `ingest` stack's `TripsApiUrl` output (or run locally with `npm run dev -w @fogmode/web`).
+1. **Put the secrets in GitHub** (environment secrets `RAILRADAR_API_KEY` and, for Telegram, `TELEGRAM_BOT_TOKEN`). Each deploy copies them to SSM Parameter Store.
+2. **Deploy:** push to `main`, or run the `Deploy` workflow. The job summary links the web app (CloudFront) and the API.
 3. **Create the demo trip & confirm email:**
    - Open the web app, enter both train legs, change station, passenger profile, and your email address, then submit.
    - Note the trip ID from the `/trips/<tripId>` URL.
    - Open your inbox and click the **AWS SNS subscription confirmation link** (alerts will not arrive by email until you confirm).
-4. **Ensure recorded runs are in S3** (`fogmode-<stage>-recordings` bucket) and match the `runs` listed in `scripts/replay-scenarios.json`.
+4. **Ensure recorded runs are in S3** (the `recordings_bucket_name` output, `fogmode-<stage>-recordings-<account>-<region>`) and match the `runs` listed in `scripts/replay-scenarios.json`.
 5. **Start the replay (with outage window):**
 
    ```bash

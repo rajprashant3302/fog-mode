@@ -34,7 +34,7 @@ export interface TrainRunUpdated {
     sequence: number;
   };
   /**
-   * Halting stops from the last station onwards, at least up to the change station.
+   * Every halting stop of the run in route order, passed ones included (with their actual times).
    */
   stops: Stop[];
   exceptions: Exception[];

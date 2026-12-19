@@ -14,6 +14,9 @@ export interface Trip {
    * Epoch seconds. DynamoDB TTL removes the trip a day after the second leg arrives.
    */
   expiresAt: number;
+  /**
+   * Where alerts go. The trips API masks both values in its responses (r***@example.com, ***789).
+   */
   contact: {
     email: string | null;
     telegramChatId: string | null;

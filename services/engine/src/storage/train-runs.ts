@@ -1,5 +1,5 @@
 /**
- * The TrainRuns table, read-only. Ingest owns it; the key layout is in infra/shared/template.yaml.
+ * The TrainRuns table, read-only. Ingest owns it; the key layout is in infra/terraform/modules/foundation.
  *
  *   pk=RUN#<runId>  sk=STATE            latest state of the run
  *   pk=RUN#<runId>  sk=WATCH#<tripId>   one per trip watching the run

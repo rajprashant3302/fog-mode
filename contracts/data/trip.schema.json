@@ -29,6 +29,7 @@
     },
     "contact": {
       "type": "object",
+      "description": "Where alerts go. The trips API masks both values in its responses (r***@example.com, ***789).",
       "additionalProperties": false,
       "required": ["email", "telegramChatId"],
       "properties": {

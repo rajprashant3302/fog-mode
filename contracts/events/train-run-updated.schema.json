@@ -63,7 +63,7 @@
     },
     "stops": {
       "type": "array",
-      "description": "Halting stops from the last station onwards, at least up to the change station.",
+      "description": "Every halting stop of the run in route order, passed ones included (with their actual times).",
       "items": { "$ref": "#/$defs/stop" }
     },
     "exceptions": { "type": "array", "items": { "$ref": "#/$defs/exception" } },
