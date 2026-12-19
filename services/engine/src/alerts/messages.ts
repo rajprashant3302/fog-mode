@@ -1,7 +1,8 @@
 /**
- * The words the passenger reads. Short, specific and actionable: which change, what changed,
- * what to do, by when. For example:
+ * The words the passenger reads and hears. Short, specific and actionable: which change, what
+ * changed, what to do, by when.
  *
+ * Text example:
  *   Connection at risk at CNB, change 1 of 2 (62%). Train 12345 is 25 min late.
  *   Decide by 21:45. Next option: 54321 at 23:40, 93% likely, keeps your next change.
  */
@@ -14,6 +15,7 @@ import type {
   Verdict,
 } from "@fogmode/contracts";
 import { SAFE_MAKE_PROBABILITY } from "../alternatives/ranking";
+import { lookupStationName, lookupTrainName, speakSpaced } from "./directory";
 
 export interface Message {
   /** Email subject, under 60 characters. */
@@ -49,46 +51,108 @@ const POLLY_LANGUAGE_CODE: Record<CallLanguage, PollyLanguageCode> = {
 
 interface CallTemplate {
   intro: string;
-  states: Record<AlertState, (station: string) => string>;
+  station: (code: string) => string;
+  train: (trainNumber: string) => string;
+  states: Record<AlertState, (station: string, arrivingTrain: string | null) => string>;
   noBackupNeeded: string;
-  safeTrain: (trainNumber: string, time: string) => string;
-  riskyTrain: (trainNumber: string, time: string) => string;
+  safeTrain: (train: string, time: string) => string;
+  riskyTrain: (train: string, time: string) => string;
   noSafeTrain: string;
   closing: string;
+}
+
+function formatStation(code: string, lang: CallLanguage): string {
+  const spokenCode = speakSpaced(code);
+  const name = lookupStationName(code);
+  if (!name) {
+    return lang === "hi" ? `स्टेशन ${spokenCode}` : `station ${spokenCode}`;
+  }
+  return lang === "hi" ? `${name}, स्टेशन कोड ${spokenCode}` : `${name}, station code ${spokenCode}`;
+}
+
+function formatTrain(trainNumber: string, lang: CallLanguage): string {
+  const spokenNumber = speakSpaced(trainNumber);
+  const name = lookupTrainName(trainNumber);
+  if (!name) {
+    return lang === "hi" ? `ट्रेन संख्या ${spokenNumber}` : `train number ${spokenNumber}`;
+  }
+  return lang === "hi"
+    ? `ट्रेन संख्या ${spokenNumber}, ${name}`
+    : `train number ${spokenNumber}, ${name}`;
 }
 
 const CALL_TEMPLATES: Record<CallLanguage, CallTemplate> = {
   en: {
     intro: "This is an automated Fog Mode alert.",
+    station: (code) => formatStation(code, "en"),
+    train: (trainNumber) => formatTrain(trainNumber, "en"),
     states: {
-      ON_TRACK: (station) => `Your connection at ${station} is back on track.`,
-      WATCH: (station) => `Your connection at ${station} is getting tight.`,
-      AT_RISK: (station) => `Your connection at ${station} is at risk.`,
-      LIKELY_MISSED: (station) => `Your connection at ${station} is likely to be missed.`,
-      MADE: (station) => `Good news. You made your connection at ${station}.`,
-      MISSED: (station) => `Your connection at ${station} was missed.`,
+      ON_TRACK: (station, train) =>
+        train
+          ? `Your connection for ${train} at ${station} is back on track.`
+          : `Your connection at ${station} is back on track.`,
+      WATCH: (station, train) =>
+        train
+          ? `Your connection for ${train} at ${station} is getting tight.`
+          : `Your connection at ${station} is getting tight.`,
+      AT_RISK: (station, train) =>
+        train
+          ? `Your connection for ${train} at ${station} is at risk.`
+          : `Your connection at ${station} is at risk.`,
+      LIKELY_MISSED: (station, train) =>
+        train
+          ? `Your connection for ${train} at ${station} is likely to be missed.`
+          : `Your connection at ${station} is likely to be missed.`,
+      MADE: (station, train) =>
+        train
+          ? `Good news. You made your connection for ${train} at ${station}.`
+          : `Good news. You made your connection at ${station}.`,
+      MISSED: (station, train) =>
+        train
+          ? `Your connection for ${train} at ${station} was missed.`
+          : `Your connection at ${station} was missed.`,
     },
     noBackupNeeded: "No backup train is needed.",
-    safeTrain: (trainNumber, time) => `Next train ${trainNumber} leaves at ${time}.`,
-    riskyTrain: (trainNumber, time) =>
-      `No safe next train is available. Closest option ${trainNumber} leaves at ${time}.`,
+    safeTrain: (train, time) => `Next ${train}, leaves at ${time}.`,
+    riskyTrain: (train, time) =>
+      `No safe next train is available. Closest option ${train}, leaves at ${time}.`,
     noSafeTrain: "No safe next train is available right now.",
     closing: "Details were sent by message.",
   },
   hi: {
     intro: "यह फ़ॉग मोड का स्वचालित अलर्ट है।",
+    station: (code) => formatStation(code, "hi"),
+    train: (trainNumber) => formatTrain(trainNumber, "hi"),
     states: {
-      ON_TRACK: (station) => `${station} पर आपका कनेक्शन अब समय पर है।`,
-      WATCH: (station) => `${station} पर कनेक्शन का समय बहुत कम बचा है।`,
-      AT_RISK: (station) => `${station} पर आपका कनेक्शन जोखिम में है।`,
-      LIKELY_MISSED: (station) => `${station} पर आपका कनेक्शन छूटने की संभावना है।`,
-      MADE: (station) => `अच्छी खबर है। ${station} पर आपका कनेक्शन मिल गया है।`,
-      MISSED: (station) => `${station} पर आपका कनेक्शन छूट गया है।`,
+      ON_TRACK: (station, train) =>
+        train
+          ? `${station} पर ${train} के लिए आपका कनेक्शन अब समय पर है।`
+          : `${station} पर आपका कनेक्शन अब समय पर है।`,
+      WATCH: (station, train) =>
+        train
+          ? `${station} पर ${train} के लिए कनेक्शन का समय बहुत कम बचा है।`
+          : `${station} पर कनेक्शन का समय बहुत कम बचा है।`,
+      AT_RISK: (station, train) =>
+        train
+          ? `${station} पर ${train} के लिए आपका कनेक्शन जोखिम में है।`
+          : `${station} पर आपका कनेक्शन जोखिम में है।`,
+      LIKELY_MISSED: (station, train) =>
+        train
+          ? `${station} पर ${train} के लिए आपका कनेक्शन छूटने की संभावना है।`
+          : `${station} पर आपका कनेक्शन छूटने की संभावना है।`,
+      MADE: (station, train) =>
+        train
+          ? `अच्छी खबर है। ${station} पर ${train} का आपका कनेक्शन मिल गया है।`
+          : `अच्छी खबर है। ${station} पर आपका कनेक्शन मिल गया है।`,
+      MISSED: (station, train) =>
+        train
+          ? `${station} पर ${train} का आपका कनेक्शन छूट गया है।`
+          : `${station} पर आपका कनेक्शन छूट गया है।`,
     },
     noBackupNeeded: "अब दूसरी ट्रेन की ज़रूरत नहीं है।",
-    safeTrain: (trainNumber, time) => `अगली ट्रेन ${trainNumber} ${time} बजे छूटेगी।`,
-    riskyTrain: (trainNumber, time) =>
-      `अभी कोई सुरक्षित अगली ट्रेन नहीं है। सबसे करीबी ट्रेन ${trainNumber} ${time} बजे छूटेगी।`,
+    safeTrain: (train, time) => `अगली ${train}, ${time} बजे छूटेगी।`,
+    riskyTrain: (train, time) =>
+      `अभी कोई सुरक्षित अगली ट्रेन नहीं है। सबसे करीबी ${train}, ${time} बजे छूटेगी।`,
     noSafeTrain: "अभी कोई सुरक्षित अगली ट्रेन उपलब्ध नहीं है।",
     closing: "पूरी जानकारी संदेश से भेज दी गई है।",
   },
@@ -148,7 +212,7 @@ export function renderMessage(change: ConnectionRiskChanged): Message {
   };
 }
 
-/** Short spoken alert script for automated calls, in English or Devanagari Hindi. */
+/** Short railway-announcement style spoken script for automated calls, in English or Devanagari Hindi. */
 export function renderCallText(verdict: CallVerdictInput, trip: Trip): CallText {
   const language: CallLanguage = trip.contact.language ?? "en";
   const copy = CALL_TEMPLATES[language];
@@ -159,11 +223,16 @@ export function renderCallText(verdict: CallVerdictInput, trip: Trip): CallText 
   const alternatives =
     "alternatives" in verdict ? verdict.alternatives : (focused?.alternatives ?? []);
   const state: AlertState = verdict.state ?? focused?.state ?? trip.alertState ?? "AT_RISK";
-  const station =
+  const connectionIndex =
+    "connectionIndex" in verdict ? verdict.connectionIndex : (trip.verdict?.focus ?? 0);
+  const stationCode =
     ("station" in verdict ? verdict.station : undefined) ??
     focused?.station ??
-    trip.legs[trip.verdict?.focus ?? 0]?.toStation ??
+    trip.legs[connectionIndex]?.toStation ??
     "";
+  const arrivingTrainNumber = trip.legs[connectionIndex]?.trainNumber;
+  const arrivingTrain = arrivingTrainNumber ? copy.train(arrivingTrainNumber) : null;
+  const stationLabel = copy.station(stationCode);
   const recommendedTrain = "recommendedTrain" in verdict ? verdict.recommendedTrain : undefined;
   const topAlt =
     (recommendedTrain
@@ -175,16 +244,22 @@ export function renderCallText(verdict: CallVerdictInput, trip: Trip): CallText 
     nextTrainLine = copy.noBackupNeeded;
   } else if (topAlt) {
     const depTime = hhmmIst(topAlt.departure);
+    const nextTrain = copy.train(topAlt.trainNumber);
     nextTrainLine =
       topAlt.makeProbability >= SAFE_MAKE_PROBABILITY
-        ? copy.safeTrain(topAlt.trainNumber, depTime)
-        : copy.riskyTrain(topAlt.trainNumber, depTime);
+        ? copy.safeTrain(nextTrain, depTime)
+        : copy.riskyTrain(nextTrain, depTime);
   } else {
     nextTrainLine = copy.noSafeTrain;
   }
 
   return {
-    text: [copy.intro, copy.states[state](station), nextTrainLine, copy.closing].join(" "),
+    text: [
+      copy.intro,
+      copy.states[state](stationLabel, arrivingTrain),
+      nextTrainLine,
+      copy.closing,
+    ].join(" "),
     language,
     pollyLanguageCode: POLLY_LANGUAGE_CODE[language],
   };
