@@ -1,9 +1,12 @@
-import { SNSClient, SubscribeCommand } from "@aws-sdk/client-sns";
+import { PublishCommand, SNSClient, SubscribeCommand } from "@aws-sdk/client-sns";
 import {
+  type AlertState,
   type ConnectionRiskChanged,
+  type ConnectionVerdict,
   DETAIL_TYPE,
   type TrainRunUpdated,
   type Trip,
+  type Verdict,
 } from "@fogmode/contracts";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,9 +15,10 @@ import {
   type IngestEvent,
   processIngestEvent,
 } from "../../src/handlers/risk-engine";
-import { UserAlerts } from "../../src/notify/sns";
+import { recipientKey, UserAlerts } from "../../src/notify/sns";
 import { MockCallProvider } from "../../src/notify/voice";
 import type { VoiceCallRecord } from "../../src/storage/voice-calls";
+import { connectionRef } from "../support/journey";
 
 const snsMock = mockClient(SNSClient);
 
@@ -24,13 +28,12 @@ beforeEach(() => {
 
 function makeTrip(overrides: Partial<Trip> = {}): Trip {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tripId: "trip_re_1",
     createdAt: "2026-12-18T17:30:00+05:30",
     expiresAt: 1797716700,
     contact: { email: "traveller@example.com", telegramChatId: "99999" },
     personFactor: "light",
-    changeStation: "CHG",
     legs: [
       {
         trainNumber: "12345",
@@ -52,20 +55,23 @@ function makeTrip(overrides: Partial<Trip> = {}): Trip {
     reference: {
       fetchedAt: "2026-12-18T17:30:02+05:30",
       delayProfiles: {},
-      coachPositions: {},
-      alternatives: [
-        {
-          trainNumber: "54321",
-          scheduledDeparture: "2026-12-18T23:20:00+05:30",
-          scheduledArrival: "2026-12-19T02:30:00+05:30",
-        },
-        {
-          trainNumber: "54329",
-          scheduledDeparture: "2026-12-19T00:30:00+05:30",
-          scheduledArrival: "2026-12-19T03:45:00+05:30",
-        },
+      connections: [
+        connectionRef("CHG", {
+          alternatives: [
+            {
+              trainNumber: "54321",
+              scheduledDeparture: "2026-12-18T23:20:00+05:30",
+              scheduledArrival: "2026-12-19T02:30:00+05:30",
+            },
+            {
+              trainNumber: "54329",
+              scheduledDeparture: "2026-12-19T00:30:00+05:30",
+              scheduledArrival: "2026-12-19T03:45:00+05:30",
+            },
+          ],
+          platformCount: 6,
+        }),
       ],
-      stationPlatformCount: 6,
     },
     verdict: null,
     alertState: null,
@@ -74,9 +80,42 @@ function makeTrip(overrides: Partial<Trip> = {}): Trip {
   };
 }
 
+/** A one-change verdict at CHG in the given state, as the engine last wrote it. */
+function verdictAt(
+  state: AlertState,
+  overrides: Partial<ConnectionVerdict> = {},
+  updatedAt = "2026-12-18T20:50:00+05:30",
+): Verdict {
+  return {
+    updatedAt,
+    missProbability: overrides.missProbability ?? 0.3,
+    focus: 0,
+    connections: [
+      {
+        station: "CHG",
+        state,
+        missProbability: 0.3,
+        scheduledArrival: "2026-12-18T22:00:00+05:30",
+        scheduledDeparture: "2026-12-18T22:40:00+05:30",
+        arrivalRange: {
+          p10: "2026-12-18T22:00:00+05:30",
+          p50: "2026-12-18T22:10:00+05:30",
+          p90: "2026-12-18T22:20:00+05:30",
+        },
+        transferMinutes: { p10: 10, p50: 12, p90: 15 },
+        sourceLine: "Live, 2 min ago",
+        reason: "r",
+        decideBy: null,
+        alternatives: [],
+        ...overrides,
+      },
+    ],
+  };
+}
+
 function makeLeg1Update(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: "12345#2026-12-18",
     trainNumber: "12345",
     startDate: "2026-12-18",
@@ -104,7 +143,7 @@ function makeLeg1Update(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdat
 
 function makeLeg2Update(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: "67890#2026-12-18",
     trainNumber: "67890",
     startDate: "2026-12-18",
@@ -144,19 +183,38 @@ function wrapTrainRunEvent(detail: TrainRunUpdated): IngestEvent {
   };
 }
 
-describe("UserAlerts.subscribeEmail", () => {
-  it("subscribes email with tripId and channel filter policy", async () => {
+describe("UserAlerts email", () => {
+  it("subscribes each address once, filtered on its recipient key, for all its trips", async () => {
     snsMock.on(SubscribeCommand).resolves({ SubscriptionArn: "pending confirmation" });
     const alerts = new UserAlerts("arn:aws:sns:ap-south-1:123:alerts", new SNSClient({}));
-    await alerts.subscribeEmail("trip_1", "user@example.com");
+    await alerts.subscribeEmail("User@Example.com ");
+    await alerts.subscribeEmail("user@example.com");
 
-    const call = snsMock.commandCalls(SubscribeCommand)[0]?.args[0].input;
-    expect(call?.Protocol).toBe("email");
-    expect(call?.Endpoint).toBe("user@example.com");
-    expect(JSON.parse(call?.Attributes?.FilterPolicy ?? "{}")).toEqual({
-      tripId: ["trip_1"],
+    const calls = snsMock.commandCalls(SubscribeCommand).map((c) => c.args[0].input);
+    // Same address, same request: SNS treats the second as the existing subscription.
+    expect(calls[0]).toEqual(calls[1]);
+    expect(calls[0]?.Protocol).toBe("email");
+    expect(calls[0]?.Endpoint).toBe("user@example.com");
+    expect(JSON.parse(calls[0]?.Attributes?.FilterPolicy ?? "{}")).toEqual({
+      recipient: [recipientKey("user@example.com")],
       channel: ["email"],
     });
+  });
+
+  it("tags email alerts with the recipient key, not the address", async () => {
+    snsMock.on(PublishCommand).resolves({ MessageId: "m-1" });
+    const alerts = new UserAlerts("arn:aws:sns:ap-south-1:123:alerts", new SNSClient({}));
+    await alerts.publish({
+      tripId: "trip_1",
+      channel: "email",
+      subject: "s",
+      text: "t",
+      email: "user@example.com",
+    });
+
+    const attributes = snsMock.commandCalls(PublishCommand)[0]?.args[0].input.MessageAttributes;
+    expect(attributes?.recipient?.StringValue).toBe(recipientKey("user@example.com"));
+    expect(JSON.stringify(attributes)).not.toContain("user@example.com");
   });
 });
 
@@ -211,14 +269,16 @@ describe("risk-engine handler", () => {
     const first = await processIngestEvent(event, deps);
     expect(first.evaluated).toBe(1);
     expect(subscribeEmail).toHaveBeenCalledTimes(1);
-    expect(subscribeEmail).toHaveBeenCalledWith("trip_re_1", "traveller@example.com");
+    expect(subscribeEmail).toHaveBeenCalledWith("traveller@example.com");
     expect(publishedEvents).toHaveLength(1);
     expect(sentAlerts).toHaveLength(2); // email + telegram
     expect(storedTrip.pushCount).toBe(1);
 
-    // Re-run exact same EventBridge event: must NOT subscribe, emit, or push again.
+    // Re-run exact same EventBridge event: re-evaluated to the same verdict, and nothing new is
+    // subscribed, emitted or pushed.
     const replay = await processIngestEvent(event, deps);
-    expect(replay.evaluated).toBe(0);
+    expect(replay.evaluated).toBe(1);
+    expect(storedTrip.pushCount).toBe(1);
     expect(subscribeEmail).toHaveBeenCalledTimes(1);
     expect(publishedEvents).toHaveLength(1);
     expect(sentAlerts).toHaveLength(2);
@@ -228,16 +288,8 @@ describe("risk-engine handler", () => {
     let storedTrip = makeTrip({
       alertState: "AT_RISK",
       pushCount: 1,
-      verdict: {
-        updatedAt: "2026-12-18T20:50:00+05:30",
+      verdict: verdictAt("AT_RISK", {
         missProbability: 0.65,
-        arrivalRange: {
-          p10: "2026-12-18T22:45:00+05:30",
-          p50: "2026-12-18T23:00:00+05:30",
-          p90: "2026-12-18T23:20:00+05:30",
-        },
-        transferMinutes: { p10: 10, p50: 12, p90: 15 },
-        sourceLine: "Live, 2 min ago",
         reason: "First train delayed.",
         decideBy: "2026-12-18T22:10:00+05:30",
         alternatives: [
@@ -246,9 +298,10 @@ describe("risk-engine handler", () => {
             departure: "2026-12-18T23:20:00+05:30",
             makeProbability: 0.85,
             expectedArrival: "2026-12-19T02:30:00+05:30",
+            keepsNextConnection: null,
           },
         ],
-      },
+      }),
     });
     const publishedEvents: ConnectionRiskChanged[] = [];
     const sentAlerts: unknown[] = [];
@@ -312,14 +365,14 @@ describe("risk-engine handler", () => {
   });
 
   it("never publishes or pushes when writeVerdict fails conditional check on concurrent retry", async () => {
-    const storedTrip = makeTrip({ alertState: "WATCH", pushCount: 1 });
+    const storedTrip = makeTrip({ alertState: "WATCH", pushCount: 1, verdict: verdictAt("WATCH") });
     const publishEvent = vi.fn(async () => {});
     const sendAlert = vi.fn(async () => "msg-x");
 
     const deps: EngineDeps = {
       trips: {
         get: async () => storedTrip,
-        writeVerdict: async () => false, // Another invocation won the race!
+        writeVerdict: async () => false, // Another invocation keeps winning the race.
       },
       trainRuns: {
         watcherTripIds: async () => [storedTrip.tripId],
@@ -424,9 +477,8 @@ describe("risk-engine handler", () => {
     expect(callProvider.calls).toHaveLength(1);
     expect(callProvider.calls[0]?.context.language).toBe("hi");
 
-    // EventBridge retries the exact same event: dedupe key prevents a second call.
-    const retry = await processIngestEvent(event, deps);
-    expect(retry.evaluated).toBe(0);
+    // EventBridge retries the exact same event: no second alert or voice call is sent.
+    await processIngestEvent(event, deps);
     expect(sentAlerts).toHaveLength(2);
     expect(callProvider.calls).toHaveLength(1);
   });
@@ -534,5 +586,118 @@ describe("risk-engine handler", () => {
     );
     expect(sentAlerts).toHaveLength(3);
     expect(callProvider.calls).toHaveLength(2);
+  });
+});
+
+describe("risk-engine resilience", () => {
+  function depsFor(trips: Record<string, Trip>, overrides: Partial<EngineDeps> = {}) {
+    const written: string[] = [];
+    const deps: EngineDeps = {
+      trips: {
+        get: async (id) => trips[id],
+        writeVerdict: async (id, write) => {
+          const trip = trips[id];
+          if (!trip || write.expectedPushCount !== trip.pushCount) return false;
+          trips[id] = {
+            ...trip,
+            verdict: write.verdict,
+            alertState: write.alertState,
+            pushCount: write.pushCount,
+          };
+          written.push(id);
+          return true;
+        },
+      },
+      trainRuns: {
+        watcherTripIds: async () => Object.keys(trips),
+        getState: async (runId) => ({
+          runId,
+          trainNumber: "67890",
+          startDate: "2026-12-18",
+          lastUpdate: makeLeg2Update(),
+        }),
+      },
+      publisher: { publish: async () => {} },
+      alerts: { subscribeEmail: async () => {}, publish: async () => "m" },
+      ...overrides,
+    };
+    return { deps, written };
+  }
+
+  it("evaluates the other trips on a train when one fails, then fails the event for a retry", async () => {
+    const trips = { a: makeTrip({ tripId: "a" }), b: makeTrip({ tripId: "b" }) };
+    const { deps, written } = depsFor(trips);
+    const get = deps.trips.get;
+    deps.trips.get = async (id) => {
+      if (id === "a") throw new Error("DynamoDB hiccup");
+      return get(id);
+    };
+
+    await expect(
+      processIngestEvent(wrapTrainRunEvent(makeLeg1Update({ delayMinutes: 45 })), deps),
+    ).rejects.toThrow("1 of 2 trips failed: a");
+    expect(written).toEqual(["b"]);
+  });
+
+  it("keeps the verdict and counts the failure when an alert cannot be sent", async () => {
+    const trips = { a: makeTrip({ tripId: "a" }) };
+    const { deps, written } = depsFor(trips, {
+      alerts: {
+        subscribeEmail: async () => {
+          throw new Error("SNS: Subscription already exists with different attributes");
+        },
+        publish: async () => {
+          throw new Error("SNS down");
+        },
+      },
+      publisher: {
+        publish: async () => {
+          throw new Error("EventBridge down");
+        },
+      },
+    });
+
+    const result = await processIngestEvent(
+      wrapTrainRunEvent(makeLeg1Update({ delayMinutes: 45 })),
+      deps,
+    );
+    expect(result.evaluated).toBe(1);
+    expect(written).toEqual(["a"]);
+    expect(trips.a.pushCount).toBe(1);
+  });
+
+  it("never lets a late retry of an older event replace a newer verdict", async () => {
+    const newer = makeTrip({ tripId: "a", alertState: "WATCH", pushCount: 0 });
+    newer.verdict = verdictAt("WATCH", {}, "2026-12-18T21:05:00+05:30");
+    const { deps, written } = depsFor({ a: newer });
+
+    const result = await processIngestEvent(
+      wrapTrainRunEvent(makeLeg1Update({ now: "2026-12-18T21:00:00+05:30", delayMinutes: 90 })),
+      deps,
+    );
+    expect(result.evaluated).toBe(0);
+    expect(written).toEqual([]);
+  });
+
+  it("escalates on leg 1's fresh report even when leg 2's event of the same round came first", async () => {
+    const trips = {
+      a: makeTrip({ tripId: "a", alertState: "WATCH", pushCount: 0, verdict: verdictAt("WATCH") }),
+    };
+    const leg1 = makeLeg1Update({ delayMinutes: 75 });
+    const { deps } = depsFor(trips);
+    deps.trainRuns.getState = async (runId) => ({
+      runId,
+      trainNumber: runId.split("#")[0] ?? "",
+      startDate: "2026-12-18",
+      lastUpdate:
+        runId === leg1.runId ? leg1 : makeLeg2Update({ source: "schedule", observedAt: null }),
+    });
+
+    // Leg 2's event (not fresh) is handled first; leg 1's live report is in DynamoDB already.
+    await processIngestEvent(
+      wrapTrainRunEvent(makeLeg2Update({ source: "schedule", observedAt: null })),
+      deps,
+    );
+    expect(trips.a.alertState).not.toBe("WATCH");
   });
 });

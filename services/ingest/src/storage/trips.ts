@@ -4,6 +4,9 @@
  * Ingest creates and deletes trips and owns every field except verdict, alertState and
  * pushCount, which only the engine writes (contracts/data/trip.schema.json). Never overwrite a
  * whole item after creation: update the fields you own, so an engine write is never lost.
+ *
+ * The item also keeps ownerKeyHash (trips/owner-key.ts). Only getOwned returns it: get leaves it
+ * out, so nothing that answers a reader can send it on by mistake.
  */
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import {
@@ -27,12 +30,12 @@ export class TripsRepository {
     private readonly db: DynamoDBDocumentClient,
   ) {}
 
-  async create(trip: Trip): Promise<void> {
+  async create(trip: Trip, ownerKeyHash: string): Promise<void> {
     try {
       await this.db.send(
         new PutCommand({
           TableName: this.tableName,
-          Item: trip,
+          Item: { ...trip, ownerKeyHash },
           ConditionExpression: "attribute_not_exists(tripId)",
         }),
       );
@@ -45,10 +48,17 @@ export class TripsRepository {
   }
 
   async get(tripId: string): Promise<Trip | undefined> {
+    return (await this.getOwned(tripId))?.trip;
+  }
+
+  /** The trip, and the hash of its owner key: null for a trip saved before owner keys. */
+  async getOwned(tripId: string): Promise<OwnedTrip | undefined> {
     const response = await this.db.send(
       new GetCommand({ TableName: this.tableName, Key: { tripId }, ConsistentRead: true }),
     );
-    return response.Item as Trip | undefined;
+    if (!response.Item) return undefined;
+    const { ownerKeyHash, ...trip } = response.Item as Trip;
+    return { trip: trip as Trip, ownerKeyHash: ownerKeyHash ?? null };
   }
 
   /** Delete a trip. Resolves false if there was none. */
@@ -86,6 +96,11 @@ export class TripsRepository {
     } while (startKey);
     return trips;
   }
+}
+
+export interface OwnedTrip {
+  trip: Trip;
+  ownerKeyHash: string | null;
 }
 
 export interface OpenRiskTrip {

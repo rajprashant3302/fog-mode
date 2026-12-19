@@ -45,6 +45,22 @@ describe("shouldPush", () => {
     ).toBe(true);
   });
 
+  it("doesn't spend a push on a new recommended train while the connection looks fine", () => {
+    for (const state of ["ON_TRACK", "WATCH"] as const) {
+      expect(
+        shouldPush({
+          previous: state,
+          current: state,
+          previousRecommendedTrain: "54321",
+          recommendedTrain: "54329",
+          pushCount: 0,
+          now,
+          decideBy: farDecideBy,
+        }),
+      ).toBe(false);
+    }
+  });
+
   it("never pushes for WATCH outside the decision window unless recommended train changed", () => {
     expect(
       shouldPush({
@@ -112,6 +128,9 @@ describe("connectionRiskChanged and renderMessage", () => {
     const detail = connectionRiskChanged({
       tripId: "trip_1",
       now: parseIso("2026-12-18T21:04:00+05:30"),
+      station: "CNB",
+      connectionIndex: 0,
+      connectionCount: 1,
       previousState: "AT_RISK",
       state: "AT_RISK",
       previousRecommendedTrain: "54321",
@@ -125,6 +144,7 @@ describe("connectionRiskChanged and renderMessage", () => {
           departure: "2026-12-18T23:55:00+05:30",
           makeProbability: 0.91,
           expectedArrival: "2026-12-19T03:30:00+05:30",
+          keepsNextConnection: null,
         },
       ],
       push: true,

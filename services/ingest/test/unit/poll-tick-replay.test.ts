@@ -44,7 +44,7 @@ const RUN_ID = "12001#2026-12-18";
 const state = {
   ...newRunState("12001", "2026-12-18", 1_800_000_000),
   pollStatus: "ACTIVE" as const,
-  focusAt: "2026-12-18T23:00:00+05:30",
+  focusTimes: ["2026-12-18T23:00:00+05:30"],
 };
 const live = liveData({
   trainNumber: "12001",
@@ -150,6 +150,55 @@ describe("pollDueRuns", () => {
     const update = ddb.commandCalls(UpdateCommand)[0]?.args[0].input;
     expect(update?.UpdateExpression).toContain("REMOVE");
     expect(Object.values(update?.ExpressionAttributeNames ?? {})).toContain("pollStatus");
+  });
+
+  const nextPollOf = () => {
+    const update = ddb.commandCalls(UpdateCommand)[0]?.args[0].input;
+    const names = update?.ExpressionAttributeNames ?? {};
+    const key = Object.keys(names).find((name) => names[name] === "nextPollAt");
+    return {
+      stopped: Object.values(names).includes("pollStatus"),
+      nextPollAt: key ? update?.ExpressionAttributeValues?.[key.replace("#", ":")] : undefined,
+    };
+  };
+
+  it("keeps polling a middle train until the change it arrives at is decided", async () => {
+    // It left the first change at 21:00 and reaches the second at 03:00.
+    ddb.on(GetCommand, { Key: { pk: `RUN#${RUN_ID}`, sk: "STATE" } }).resolves({
+      Item: {
+        ...state,
+        focusTimes: ["2026-12-18T21:00:00+05:30", "2026-12-19T03:00:00+05:30"],
+        pk: `RUN#${RUN_ID}`,
+        sk: "STATE",
+      },
+    });
+    const { deps } = pollDeps({ "/trains/12001/live?date=2026-12-18": () => ok(live) });
+    await pollDueRuns(deps, new Date("2026-12-18T23:30:00+05:30"));
+    expect(nextPollOf()).toEqual({ stopped: false, nextPollAt: "2026-12-18T23:50:00+05:30" });
+
+    ddb.resetHistory();
+    await pollDueRuns(deps, new Date("2026-12-19T04:45:00+05:30"));
+    expect(nextPollOf()).toEqual({ stopped: true, nextPollAt: undefined });
+  });
+
+  it("still reads a run saved with a single focusAt", async () => {
+    const { focusTimes: _, ...withoutFocusTimes } = state;
+    ddb.on(GetCommand, { Key: { pk: `RUN#${RUN_ID}`, sk: "STATE" } }).resolves({
+      Item: {
+        ...withoutFocusTimes,
+        focusAt: "2026-12-18T23:00:00+05:30",
+        pk: `RUN#${RUN_ID}`,
+        sk: "STATE",
+      },
+    });
+    const { deps } = pollDeps({ "/trains/12001/live?date=2026-12-18": () => ok(live) });
+    await pollDueRuns(deps, NOW);
+    // Three hours (and the 9 minutes' delay) to go: every 20 minutes.
+    expect(nextPollOf()).toEqual({ stopped: false, nextPollAt: "2026-12-18T20:20:00+05:30" });
+
+    ddb.resetHistory();
+    await pollDueRuns(deps, new Date("2026-12-19T00:00:00Z"));
+    expect(nextPollOf()).toEqual({ stopped: true, nextPollAt: undefined });
   });
 });
 

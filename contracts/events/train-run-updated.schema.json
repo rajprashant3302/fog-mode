@@ -20,7 +20,7 @@
     "error"
   ],
   "properties": {
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "const": 2 },
     "runId": {
       "type": "string",
       "pattern": "^[0-9A-Za-z _/-]{1,20}#\\d{4}-\\d{2}-\\d{2}$",
@@ -63,7 +63,7 @@
     },
     "stops": {
       "type": "array",
-      "description": "Halting stops from the last station onwards, at least up to the change station.",
+      "description": "Every halting stop of the run in route order, passed ones included (with their actual times).",
       "items": { "$ref": "#/$defs/stop" }
     },
     "exceptions": { "type": "array", "items": { "$ref": "#/$defs/exception" } },

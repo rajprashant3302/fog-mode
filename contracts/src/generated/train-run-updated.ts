@@ -6,7 +6,7 @@ export type StationCode = string;
  * The detail of a TrainRunUpdated event (source fogmode.ingest). Ingest emits one after every poll, replayed record or phone location fix, including polls that failed.
  */
 export interface TrainRunUpdated {
-  schemaVersion: 1;
+  schemaVersion: 2;
   /**
    * <trainNumber>#<startDate>.
    */
@@ -34,7 +34,7 @@ export interface TrainRunUpdated {
     sequence: number;
   };
   /**
-   * Halting stops from the last station onwards, at least up to the change station.
+   * Every halting stop of the run in route order, passed ones included (with their actual times).
    */
   stops: Stop[];
   exceptions: Exception[];

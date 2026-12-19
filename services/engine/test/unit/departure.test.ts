@@ -10,7 +10,7 @@ import { seededRandom } from "../../src/model/random";
 
 function makeLeg2Update(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: "67890#2026-12-18",
     trainNumber: "67890",
     startDate: "2026-12-18",

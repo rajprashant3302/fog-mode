@@ -49,4 +49,33 @@ describe("callWithRetry", () => {
     expect(call.calls).toBe(1);
     expect(waits).toEqual([]);
   });
+
+  it("stops retrying when the wait and another request no longer fit", async () => {
+    const { waits, sleep } = recordingSleep();
+    const call = flaky([unavailable(), unavailable(), unavailable()]);
+    let left = 12_000;
+    // Each attempt and each wait uses up its time.
+    const timed = async () => {
+      left -= 5000;
+      return call();
+    };
+    const tick = async (ms: number) => {
+      left -= ms;
+      await sleep(ms);
+    };
+    await expect(
+      callWithRetry(timed, { sleep: tick, timeLeftMs: () => left }),
+    ).rejects.toBeInstanceOf(RailRadarError);
+    // 12 s: attempt (7 left), wait 1 s and attempt (1 left), then no room for a 2 s wait.
+    expect(waits).toEqual([1000]);
+    expect(call.calls).toBe(2);
+  });
+
+  it("does not start a request that cannot finish in time", async () => {
+    const call = flaky([]);
+    await expect(callWithRetry(call, { timeLeftMs: () => 3000 })).rejects.toMatchObject({
+      code: "TIMEOUT",
+    });
+    expect(call.calls).toBe(0);
+  });
 });

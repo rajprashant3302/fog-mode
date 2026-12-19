@@ -1,11 +1,18 @@
 /**
- * The words the passenger reads. Short, specific and actionable: what changed, what to do, by
- * when. For example:
+ * The words the passenger reads. Short, specific and actionable: which change, what changed,
+ * what to do, by when. For example:
  *
- *   Connection at risk (62%). Your first train lost 25 minutes in the last hour.
- *   Decide by 21:45. Next option: 54321 at 23:40, 93% likely to make it.
+ *   Connection at risk at CNB, change 1 of 2 (62%). Train 12345 is 25 min late.
+ *   Decide by 21:45. Next option: 54321 at 23:40, 93% likely, keeps your next change.
  */
-import type { AlertState, ConnectionRiskChanged, Trip, Verdict } from "@fogmode/contracts";
+import type {
+  AlertState,
+  Alternative,
+  ConnectionRiskChanged,
+  ConnectionVerdict,
+  Trip,
+  Verdict,
+} from "@fogmode/contracts";
 import { SAFE_MAKE_PROBABILITY } from "../alternatives/ranking";
 
 export interface Message {
@@ -24,10 +31,16 @@ export interface CallText {
   pollyLanguageCode: PollyLanguageCode;
 }
 
-export type CallVerdictInput = Pick<Verdict, "alternatives"> & {
-  state?: AlertState;
-  recommendedTrain?: string | null;
-};
+export type CallVerdictInput =
+  | ConnectionRiskChanged
+  | ConnectionVerdict
+  | (Verdict & { state?: AlertState; station?: string; recommendedTrain?: string | null })
+  | {
+      alternatives: Pick<Alternative, "trainNumber" | "departure" | "makeProbability">[];
+      state?: AlertState;
+      station?: string;
+      recommendedTrain?: string | null;
+    };
 
 const POLLY_LANGUAGE_CODE: Record<CallLanguage, PollyLanguageCode> = {
   en: "en-IN",
@@ -95,6 +108,12 @@ const hhmmIst = (iso: string) => iso.slice(11, 16);
 export function renderMessage(change: ConnectionRiskChanged): Message {
   const pct = Math.round(change.missProbability * 100);
   const title = STATE_TITLE[change.state];
+  // A decided connection has no probability worth quoting.
+  const odds = change.state === "MADE" || change.state === "MISSED" ? "" : ` (${pct}%)`;
+  const which =
+    change.connectionCount > 1
+      ? `, change ${change.connectionIndex + 1} of ${change.connectionCount}`
+      : "";
   const recommendedChangedOnly =
     change.previousState === change.state &&
     change.previousRecommendedTrain !== change.recommendedTrain &&
@@ -102,18 +121,24 @@ export function renderMessage(change: ConnectionRiskChanged): Message {
 
   const subjectRaw = recommendedChangedOnly
     ? `Fog Mode: Next train now ${change.recommendedTrain}`
-    : `Fog Mode: ${title} (${pct}%)`;
+    : `Fog Mode: ${title} at ${change.station}${odds}`;
   const subject = subjectRaw.slice(0, 59);
 
-  const parts: string[] = [`${title} (${pct}%). ${change.reason}`];
+  const parts: string[] = [`${title} at ${change.station}${which}${odds}. ${change.reason}`];
   if (change.decideBy) {
     parts.push(`Decide by ${hhmmIst(change.decideBy)}.`);
   }
   const topAlt = change.alternatives[0];
   if (topAlt) {
     const makePct = Math.round(topAlt.makeProbability * 100);
+    const onward =
+      topAlt.keepsNextConnection === true
+        ? ", keeps your next change"
+        : topAlt.keepsNextConnection === false
+          ? ", but misses your next change"
+          : "";
     parts.push(
-      `Next option: ${topAlt.trainNumber} at ${hhmmIst(topAlt.departure)}, ${makePct}% likely (scheduled, live delay unknown).`,
+      `Next option: ${topAlt.trainNumber} at ${hhmmIst(topAlt.departure)}, ${makePct}% likely${onward} (scheduled, live delay unknown).`,
     );
   }
 
@@ -127,11 +152,23 @@ export function renderMessage(change: ConnectionRiskChanged): Message {
 export function renderCallText(verdict: CallVerdictInput, trip: Trip): CallText {
   const language: CallLanguage = trip.contact.language ?? "en";
   const copy = CALL_TEMPLATES[language];
-  const state: AlertState = verdict.state ?? trip.alertState ?? "AT_RISK";
+  const focused =
+    "alternatives" in verdict
+      ? undefined
+      : (verdict.connections[verdict.focus] ?? verdict.connections[0]);
+  const alternatives =
+    "alternatives" in verdict ? verdict.alternatives : (focused?.alternatives ?? []);
+  const state: AlertState = verdict.state ?? focused?.state ?? trip.alertState ?? "AT_RISK";
+  const station =
+    ("station" in verdict ? verdict.station : undefined) ??
+    focused?.station ??
+    trip.legs[trip.verdict?.focus ?? 0]?.toStation ??
+    "";
+  const recommendedTrain = "recommendedTrain" in verdict ? verdict.recommendedTrain : undefined;
   const topAlt =
-    (verdict.recommendedTrain
-      ? verdict.alternatives.find((alt) => alt.trainNumber === verdict.recommendedTrain)
-      : undefined) ?? verdict.alternatives[0];
+    (recommendedTrain
+      ? alternatives.find((alt) => alt.trainNumber === recommendedTrain)
+      : undefined) ?? alternatives[0];
 
   let nextTrainLine: string;
   if (state === "MADE") {
@@ -147,9 +184,7 @@ export function renderCallText(verdict: CallVerdictInput, trip: Trip): CallText 
   }
 
   return {
-    text: [copy.intro, copy.states[state](trip.changeStation), nextTrainLine, copy.closing].join(
-      " ",
-    ),
+    text: [copy.intro, copy.states[state](station), nextTrainLine, copy.closing].join(" "),
     language,
     pollyLanguageCode: POLLY_LANGUAGE_CODE[language],
   };

@@ -3,30 +3,34 @@ import { describe, expect, it } from "vitest";
 import { parseIso } from "../../src/lib/clock";
 import { seededRandom } from "../../src/model/random";
 import { missProbability, simulateConnection } from "../../src/model/simulate";
+import { connectionRef, firstInput } from "../support/journey";
 
-function makeTrip(overrides: Partial<Trip> = {}): Trip {
+/** A two-train trip changing at `changeStation` (CHG unless given). */
+function makeTrip({
+  changeStation = "CHG",
+  ...overrides
+}: Partial<Trip> & { changeStation?: string } = {}): Trip {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tripId: "trip_sim_1",
     createdAt: "2026-12-18T17:30:00+05:30",
     expiresAt: 1797716700,
     contact: { email: null, telegramChatId: null },
     personFactor: "luggage",
-    changeStation: "CHG",
     legs: [
       {
         trainNumber: "12345",
         startDate: "2026-12-18",
         runId: "12345#2026-12-18",
         fromStation: "ORG",
-        toStation: "CHG",
+        toStation: changeStation,
         coach: "B3",
       },
       {
         trainNumber: "67890",
         startDate: "2026-12-18",
         runId: "67890#2026-12-18",
-        fromStation: "CHG",
+        fromStation: changeStation,
         toStation: "HOME",
         coach: "S4",
       },
@@ -34,12 +38,7 @@ function makeTrip(overrides: Partial<Trip> = {}): Trip {
     reference: {
       fetchedAt: "2026-12-18T17:30:02+05:30",
       delayProfiles: {},
-      coachPositions: {
-        "12345#2026-12-18": null,
-        "67890#2026-12-18": null,
-      },
-      alternatives: [],
-      stationPlatformCount: null,
+      connections: [connectionRef(changeStation)],
     },
     verdict: null,
     alertState: null,
@@ -50,7 +49,7 @@ function makeTrip(overrides: Partial<Trip> = {}): Trip {
 
 function makeLeg1(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: "12345#2026-12-18",
     trainNumber: "12345",
     startDate: "2026-12-18",
@@ -78,7 +77,7 @@ function makeLeg1(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
 
 function makeLeg2(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: "67890#2026-12-18",
     trainNumber: "67890",
     startDate: "2026-12-18",
@@ -109,8 +108,12 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
     const trip = makeTrip();
     const now = parseIso("2026-12-18T21:00:00+05:30");
 
-    const p1 = missProbability({ trip, leg1Update: makeLeg1(), leg2Update: makeLeg2(), now });
-    const p2 = missProbability({ trip, leg1Update: makeLeg1(), leg2Update: makeLeg2(), now });
+    const p1 = missProbability(
+      firstInput({ trip, leg1Update: makeLeg1(), leg2Update: makeLeg2(), now }),
+    );
+    const p2 = missProbability(
+      firstInput({ trip, leg1Update: makeLeg1(), leg2Update: makeLeg2(), now }),
+    );
 
     expect(p1).toBeGreaterThanOrEqual(0);
     expect(p1).toBeLessThanOrEqual(1);
@@ -121,18 +124,22 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
     const trip = makeTrip();
     const now = parseIso("2026-12-18T21:00:00+05:30");
 
-    const lowDelay = missProbability({
-      trip,
-      leg1Update: makeLeg1({ delayMinutes: 0 }),
-      leg2Update: makeLeg2(),
-      now,
-    });
-    const highDelay = missProbability({
-      trip,
-      leg1Update: makeLeg1({ delayMinutes: 40 }),
-      leg2Update: makeLeg2(),
-      now,
-    });
+    const lowDelay = missProbability(
+      firstInput({
+        trip,
+        leg1Update: makeLeg1({ delayMinutes: 0 }),
+        leg2Update: makeLeg2(),
+        now,
+      }),
+    );
+    const highDelay = missProbability(
+      firstInput({
+        trip,
+        leg1Update: makeLeg1({ delayMinutes: 40 }),
+        leg2Update: makeLeg2(),
+        now,
+      }),
+    );
 
     expect(highDelay).toBeGreaterThan(lowDelay);
   });
@@ -141,26 +148,30 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
     const trip = makeTrip();
     const now = parseIso("2026-12-18T21:40:00+05:30");
 
-    const fresh = simulateConnection({
-      trip,
-      leg1Update: makeLeg1({
-        source: "live",
-        observedAt: "2026-12-18T21:38:00+05:30",
-        delayMinutes: 20,
+    const fresh = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: makeLeg1({
+          source: "live",
+          observedAt: "2026-12-18T21:38:00+05:30",
+          delayMinutes: 20,
+        }),
+        leg2Update: makeLeg2(),
+        now,
       }),
-      leg2Update: makeLeg2(),
-      now,
-    });
-    const stale = simulateConnection({
-      trip,
-      leg1Update: makeLeg1({
-        source: "stale",
-        observedAt: "2026-12-18T20:20:00+05:30",
-        delayMinutes: 20,
+    );
+    const stale = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: makeLeg1({
+          source: "stale",
+          observedAt: "2026-12-18T20:20:00+05:30",
+          delayMinutes: 20,
+        }),
+        leg2Update: makeLeg2(),
+        now,
       }),
-      leg2Update: makeLeg2(),
-      now,
-    });
+    );
 
     expect(fresh.kind).toBe("ok");
     expect(stale.kind).toBe("ok");
@@ -179,24 +190,30 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
     // Train 2 scheduled at 22:40: even if Train 2 reports 120 min late, cap (30 min) keeps
     // credited departure <= 23:10, so missProbability stays substantial rather than 0.
     const leg1 = makeLeg1({ delayMinutes: 55 });
-    const pOnTimeLeg2 = missProbability({
-      trip,
-      leg1Update: leg1,
-      leg2Update: makeLeg2({ delayMinutes: 0 }),
-      now,
-    });
-    const pModerateLeg2 = missProbability({
-      trip,
-      leg1Update: leg1,
-      leg2Update: makeLeg2({ delayMinutes: 25 }),
-      now,
-    });
-    const pHugeLeg2 = missProbability({
-      trip,
-      leg1Update: leg1,
-      leg2Update: makeLeg2({ delayMinutes: 120 }),
-      now,
-    });
+    const pOnTimeLeg2 = missProbability(
+      firstInput({
+        trip,
+        leg1Update: leg1,
+        leg2Update: makeLeg2({ delayMinutes: 0 }),
+        now,
+      }),
+    );
+    const pModerateLeg2 = missProbability(
+      firstInput({
+        trip,
+        leg1Update: leg1,
+        leg2Update: makeLeg2({ delayMinutes: 25 }),
+        now,
+      }),
+    );
+    const pHugeLeg2 = missProbability(
+      firstInput({
+        trip,
+        leg1Update: leg1,
+        leg2Update: makeLeg2({ delayMinutes: 120 }),
+        now,
+      }),
+    );
 
     expect(pModerateLeg2).toBeLessThan(pOnTimeLeg2);
     expect(pHugeLeg2).toBeGreaterThan(0.2);
@@ -206,12 +223,14 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
     const trip = makeTrip();
     const now = parseIso("2026-12-18T21:00:00+05:30");
 
-    const result = simulateConnection({
-      trip,
-      leg1Update: makeLeg1({ stops: [] }),
-      leg2Update: makeLeg2(),
-      now,
-    });
+    const result = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: makeLeg1({ stops: [] }),
+        leg2Update: makeLeg2(),
+        now,
+      }),
+    );
 
     expect(result.kind).toBe("insufficient_data");
   });
@@ -220,36 +239,38 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
     const trip = makeTrip({ changeStation: "ZZZZ" });
     const now = parseIso("2026-12-18T21:00:00+05:30");
 
-    const result = simulateConnection({
-      trip,
-      leg1Update: makeLeg1({
-        stops: [
-          {
-            code: "ZZZZ",
-            sequence: 38,
-            scheduledArrival: "2026-12-18T22:00:00+05:30",
-            scheduledDeparture: "2026-12-18T22:10:00+05:30",
-            actualArrival: null,
-            actualDeparture: null,
-            platform: "5",
-          },
-        ],
+    const result = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: makeLeg1({
+          stops: [
+            {
+              code: "ZZZZ",
+              sequence: 38,
+              scheduledArrival: "2026-12-18T22:00:00+05:30",
+              scheduledDeparture: "2026-12-18T22:10:00+05:30",
+              actualArrival: null,
+              actualDeparture: null,
+              platform: "5",
+            },
+          ],
+        }),
+        leg2Update: makeLeg2({
+          stops: [
+            {
+              code: "ZZZZ",
+              sequence: 18,
+              scheduledArrival: "2026-12-18T22:30:00+05:30",
+              scheduledDeparture: "2026-12-18T22:40:00+05:30",
+              actualArrival: null,
+              actualDeparture: null,
+              platform: "2",
+            },
+          ],
+        }),
+        now,
       }),
-      leg2Update: makeLeg2({
-        stops: [
-          {
-            code: "ZZZZ",
-            sequence: 18,
-            scheduledArrival: "2026-12-18T22:30:00+05:30",
-            scheduledDeparture: "2026-12-18T22:40:00+05:30",
-            actualArrival: null,
-            actualDeparture: null,
-            platform: "2",
-          },
-        ],
-      }),
-      now,
-    });
+    );
 
     expect(result.kind).toBe("ok");
     if (result.kind === "ok") {
@@ -265,32 +286,38 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
     const leg2 = makeLeg2({ delayMinutes: 5 });
     const now = parseIso("2026-12-18T21:00:00+05:30");
 
-    const runA = simulateConnection({ trip, leg1Update: leg1, leg2Update: leg2, now });
-    const runB = simulateConnection({ trip, leg1Update: leg1, leg2Update: leg2, now });
+    const runA = simulateConnection(firstInput({ trip, leg1Update: leg1, leg2Update: leg2, now }));
+    const runB = simulateConnection(firstInput({ trip, leg1Update: leg1, leg2Update: leg2, now }));
     expect(runA).toEqual(runB);
 
-    const customA = simulateConnection({
-      trip,
-      leg1Update: leg1,
-      leg2Update: leg2,
-      now,
-      random: seededRandom("custom-seed", "2026-12-18T21:00:00+05:30"),
-    });
-    const customB = simulateConnection({
-      trip,
-      leg1Update: leg1,
-      leg2Update: leg2,
-      now,
-      random: seededRandom("custom-seed", "2026-12-18T21:00:00+05:30"),
-    });
+    const customA = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: leg1,
+        leg2Update: leg2,
+        now,
+        random: seededRandom("custom-seed", "2026-12-18T21:00:00+05:30"),
+      }),
+    );
+    const customB = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: leg1,
+        leg2Update: leg2,
+        now,
+        random: seededRandom("custom-seed", "2026-12-18T21:00:00+05:30"),
+      }),
+    );
     expect(customA).toEqual(customB);
 
-    const otherMoment = simulateConnection({
-      trip,
-      leg1Update: leg1,
-      leg2Update: leg2,
-      now: parseIso("2026-12-18T21:01:00+05:30"),
-    });
+    const otherMoment = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: leg1,
+        leg2Update: leg2,
+        now: parseIso("2026-12-18T21:01:00+05:30"),
+      }),
+    );
     if (runA.kind === "ok" && otherMoment.kind === "ok") {
       expect(runA.slackMinutes).not.toEqual(otherMoment.slackMinutes);
     }
@@ -303,12 +330,12 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
       reference: {
         fetchedAt: "2026-12-18T17:30:02+05:30",
         delayProfiles: {},
-        coachPositions: {
-          "12345#2026-12-18": { platform: "1", coachIndex: 10, totalCoaches: 20 },
-          "67890#2026-12-18": { platform: "1", coachIndex: 12, totalCoaches: 20 },
-        },
-        alternatives: [],
-        stationPlatformCount: null,
+        connections: [
+          connectionRef("CNB", {
+            arriving: { platform: "1", coachIndex: 10, totalCoaches: 20 },
+            departing: { platform: "1", coachIndex: 12, totalCoaches: 20 },
+          }),
+        ],
       },
     });
     const leg1 = makeLeg1({
@@ -338,12 +365,14 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
       ],
     });
 
-    const result = simulateConnection({
-      trip,
-      leg1Update: leg1,
-      leg2Update: leg2,
-      now: parseIso("2026-12-18T21:00:00+05:30"),
-    });
+    const result = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: leg1,
+        leg2Update: leg2,
+        now: parseIso("2026-12-18T21:00:00+05:30"),
+      }),
+    );
 
     expect(result.kind).toBe("ok");
     if (result.kind === "ok") {
@@ -358,103 +387,107 @@ describe("simulation wiring (A1 + D2 + T + fog)", () => {
     const baseRef = {
       fetchedAt: "2026-12-18T17:30:02+05:30",
       delayProfiles: {},
-      coachPositions: {},
-      alternatives: [],
-      stationPlatformCount: null,
+      connections: [connectionRef("ZZZZ")] as Trip["reference"]["connections"],
     };
 
-    const solo = simulateConnection({
-      trip: makeTrip({ changeStation: "ZZZZ", personFactor: "light", reference: baseRef }),
-      leg1Update: makeLeg1({
-        stops: [
-          {
-            code: "ZZZZ",
-            sequence: 38,
-            scheduledArrival: "2026-12-18T22:00:00+05:30",
-            scheduledDeparture: "2026-12-18T22:10:00+05:30",
-            actualArrival: null,
-            actualDeparture: null,
-            platform: null,
-          },
-        ],
+    const solo = simulateConnection(
+      firstInput({
+        trip: makeTrip({ changeStation: "ZZZZ", personFactor: "light", reference: baseRef }),
+        leg1Update: makeLeg1({
+          stops: [
+            {
+              code: "ZZZZ",
+              sequence: 38,
+              scheduledArrival: "2026-12-18T22:00:00+05:30",
+              scheduledDeparture: "2026-12-18T22:10:00+05:30",
+              actualArrival: null,
+              actualDeparture: null,
+              platform: null,
+            },
+          ],
+        }),
+        leg2Update: makeLeg2({
+          stops: [
+            {
+              code: "ZZZZ",
+              sequence: 18,
+              scheduledArrival: "2026-12-18T22:30:00+05:30",
+              scheduledDeparture: "2026-12-18T22:40:00+05:30",
+              actualArrival: null,
+              actualDeparture: null,
+              platform: null,
+            },
+          ],
+        }),
+        now,
       }),
-      leg2Update: makeLeg2({
-        stops: [
-          {
-            code: "ZZZZ",
-            sequence: 18,
-            scheduledArrival: "2026-12-18T22:30:00+05:30",
-            scheduledDeparture: "2026-12-18T22:40:00+05:30",
-            actualArrival: null,
-            actualDeparture: null,
-            platform: null,
-          },
-        ],
-      }),
-      now,
-    });
+    );
 
-    const luggage = simulateConnection({
-      trip: makeTrip({ changeStation: "ZZZZ", personFactor: "luggage", reference: baseRef }),
-      leg1Update: makeLeg1({
-        stops: [
-          {
-            code: "ZZZZ",
-            sequence: 38,
-            scheduledArrival: "2026-12-18T22:00:00+05:30",
-            scheduledDeparture: "2026-12-18T22:10:00+05:30",
-            actualArrival: null,
-            actualDeparture: null,
-            platform: null,
-          },
-        ],
+    const luggage = simulateConnection(
+      firstInput({
+        trip: makeTrip({ changeStation: "ZZZZ", personFactor: "luggage", reference: baseRef }),
+        leg1Update: makeLeg1({
+          stops: [
+            {
+              code: "ZZZZ",
+              sequence: 38,
+              scheduledArrival: "2026-12-18T22:00:00+05:30",
+              scheduledDeparture: "2026-12-18T22:10:00+05:30",
+              actualArrival: null,
+              actualDeparture: null,
+              platform: null,
+            },
+          ],
+        }),
+        leg2Update: makeLeg2({
+          stops: [
+            {
+              code: "ZZZZ",
+              sequence: 18,
+              scheduledArrival: "2026-12-18T22:30:00+05:30",
+              scheduledDeparture: "2026-12-18T22:40:00+05:30",
+              actualArrival: null,
+              actualDeparture: null,
+              platform: null,
+            },
+          ],
+        }),
+        now,
       }),
-      leg2Update: makeLeg2({
-        stops: [
-          {
-            code: "ZZZZ",
-            sequence: 18,
-            scheduledArrival: "2026-12-18T22:30:00+05:30",
-            scheduledDeparture: "2026-12-18T22:40:00+05:30",
-            actualArrival: null,
-            actualDeparture: null,
-            platform: null,
-          },
-        ],
-      }),
-      now,
-    });
+    );
 
-    const wheelchair = simulateConnection({
-      trip: makeTrip({ changeStation: "ZZZZ", personFactor: "wheelchair", reference: baseRef }),
-      leg1Update: makeLeg1({
-        stops: [
-          {
-            code: "ZZZZ",
-            sequence: 38,
-            scheduledArrival: "2026-12-18T22:00:00+05:30",
-            scheduledDeparture: "2026-12-18T22:10:00+05:30",
-            actualArrival: null,
-            actualDeparture: null,
-            platform: null,
-          },
-        ],
+    const wheelchair = simulateConnection(
+      firstInput({
+        trip: makeTrip({ changeStation: "ZZZZ", personFactor: "wheelchair", reference: baseRef }),
+        leg1Update: makeLeg1({
+          stops: [
+            {
+              code: "ZZZZ",
+              sequence: 38,
+              scheduledArrival: "2026-12-18T22:00:00+05:30",
+              scheduledDeparture: "2026-12-18T22:10:00+05:30",
+              actualArrival: null,
+              actualDeparture: null,
+              platform: null,
+            },
+          ],
+        }),
+        leg2Update: makeLeg2({
+          stops: [
+            {
+              code: "ZZZZ",
+              sequence: 18,
+              scheduledArrival: "2026-12-18T22:30:00+05:30",
+              scheduledDeparture: "2026-12-18T22:40:00+05:30",
+              actualArrival: null,
+              actualDeparture: null,
+              platform: null,
+            },
+          ],
+        }),
+        now,
       }),
-      leg2Update: makeLeg2({
-        stops: [
-          {
-            code: "ZZZZ",
-            sequence: 18,
-            scheduledArrival: "2026-12-18T22:30:00+05:30",
-            scheduledDeparture: "2026-12-18T22:40:00+05:30",
-            actualArrival: null,
-            actualDeparture: null,
-            platform: null,
-          },
-        ],
-      }),
-      now,
-    });
+    );
 
     expect(solo.kind).toBe("ok");
     expect(luggage.kind).toBe("ok");

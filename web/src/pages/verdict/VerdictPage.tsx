@@ -1,475 +1,602 @@
 /**
- * The verdict: will they make the connection, how sure are we, and what to do if not.
- * Reads everything from the trips API (GET /trips/{tripId} and POST /trips/{tripId}/location).
- * Owner: Prashant.
+ * The verdict: for every change of trains, will they make it, how sure are we, and what to do if
+ * not. It stays live without a refresh (useLiveTrip polls GET /trips/{tripId}), counts numbers to
+ * their new values, and says so when the news changes. Owner: Prashant.
  */
-import type { AlertState, Trip, Verdict } from "@fogmode/contracts";
-import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
-import { AlertBadge } from "../../components/AlertBadge";
-import { ApiRequestError, api } from "../../lib/api";
+import type { Trip, Verdict } from "@fogmode/contracts";
+import {
+  BellOff,
+  Eye,
+  History,
+  KeyRound,
+  LocateFixed,
+  Mail,
+  Send,
+  TriangleAlert,
+} from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { toast } from "sonner";
+import { AlertBadge } from "@/components/AlertBadge";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { ApiRequestError, api } from "@/lib/api";
+import { ownerKeyFrom, privateTripPath, tripPath } from "@/lib/owner-key";
+import { useLiveTrip, useNow, type VerdictSnapshot } from "@/lib/use-live-trip";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { cn } from "@/lib/utils";
+import { AnimatedNumber, ConnectionCard, LegRow, LiveStatus, RouteLine } from "./parts";
 import {
   buildReplayPayload,
-  buildVerdictReasons,
   formatIstTime,
-  isInsufficientData,
-  PLAIN_STATE_COPY,
+  isOffPlan,
+  journeyRows,
+  percent,
+  routeStations,
+  stateCopy,
 } from "./verdict-view";
 
-const REFRESH_MS = 15_000;
-const SAFE_ALTERNATIVE_PROBABILITY = 0.8;
+const STATE_WORDS = {
+  ON_TRACK: "on track",
+  WATCH: "getting tight",
+  AT_RISK: "at risk",
+  LIKELY_MISSED: "likely missed",
+  MADE: "made",
+  MISSED: "missed",
+} as const;
 
-interface VerdictSnapshot {
-  verdict: Verdict;
-  alertState: AlertState | null;
+/** Tell the passenger, once, when the news changes while the page is open. */
+function useChangeToasts(trip: Trip | null) {
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    const verdict = trip?.verdict;
+    if (!trip || !verdict || !trip.alertState) return;
+    const focus = verdict.connections[verdict.focus];
+    const key = `${trip.alertState}@${verdict.focus}`;
+    if (seen.current !== null && seen.current !== key && focus) {
+      const words = STATE_WORDS[trip.alertState];
+      const message =
+        trip.alertState === "MADE" ? "Every change made." : `Change at ${focus.station}: ${words}.`;
+      const risky = trip.alertState === "AT_RISK" || trip.alertState === "LIKELY_MISSED";
+      (risky || trip.alertState === "MISSED" ? toast.warning : toast.success)(message, {
+        description: focus.reason,
+      });
+    }
+    seen.current = key;
+  }, [trip]);
 }
 
-export function VerdictPage() {
-  const { tripId = "" } = useParams();
-  const [trip, setTrip] = useState<Trip | null>(null);
-  const [snapshots, setSnapshots] = useState<VerdictSnapshot[]>([]);
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+function Summary({ trip, verdict }: { trip: Trip; verdict: Verdict | null }) {
+  const changes = trip.legs.length - 1;
+  if (!verdict || !trip.alertState) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-xl">Working out your first estimate…</CardTitle>
+          <CardDescription>
+            We're watching all {trip.legs.length} trains. The first verdict usually appears within a
+            minute.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <Skeleton className="h-10 w-32" />
+          <Skeleton className="h-2 w-full" />
+        </CardContent>
+      </Card>
+    );
+  }
+  const focus = verdict.connections[verdict.focus];
+  const copy = stateCopy(trip.alertState, focus?.station ?? "", changes);
+  const makeAll = percent(1 - verdict.missProbability);
+  const decided = trip.alertState === "MADE" || trip.alertState === "MISSED";
+  const tone =
+    trip.alertState === "ON_TRACK" || trip.alertState === "MADE"
+      ? "text-ok"
+      : trip.alertState === "WATCH"
+        ? "text-watch"
+        : trip.alertState === "AT_RISK"
+          ? "text-risk"
+          : "text-missed";
 
-  // Phone GPS fix state
-  const [gpsStatus, setGpsStatus] = useState<string | null>(null);
-  const [sendingGps, setSendingGps] = useState(false);
+  return (
+    <Card className="gap-5 overflow-hidden">
+      <CardHeader className="gap-2">
+        <AlertBadge state={trip.alertState} />
+        <CardTitle className="text-2xl leading-tight text-balance">{copy.headline}</CardTitle>
+        <CardDescription className="text-base">{copy.guidance}</CardDescription>
+      </CardHeader>
+      {!decided && (
+        <CardContent className="space-y-2">
+          <p className="text-xs font-semibold tracking-[0.18em] text-muted-foreground uppercase">
+            {changes > 1 ? "Chance of making every change" : "Chance of making it"}
+          </p>
+          <p className={cn("font-display text-6xl leading-none font-bold tabular-nums", tone)}>
+            <AnimatedNumber value={makeAll} />%
+          </p>
+          <Progress value={makeAll} aria-label="Chance of making every change" />
+          {focus?.decideBy && (
+            <p className="pt-1 text-sm">
+              Decide by{" "}
+              <span className="font-mono font-semibold text-risk">
+                {formatIstTime(focus.decideBy)}
+              </span>{" "}
+              <span className="text-muted-foreground">at the latest, for {focus.station}.</span>
+            </p>
+          )}
+        </CardContent>
+      )}
+    </Card>
+  );
+}
 
-  // Demo replay / outage switch helper state
-  const [outageSwitch, setOutageSwitch] = useState(false);
-  const [copiedPayload, setCopiedPayload] = useState(false);
+function AlertsCard({ trip, ownerKey }: { trip: Trip; ownerKey: string | null }) {
+  const { email, telegramChatId } = trip.contact;
+  return (
+    <Card className="gap-3">
+      <CardHeader>
+        <CardTitle className="text-base">Where alerts go</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {email && (
+          <div className="flex items-start gap-2">
+            <Mail aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+            <p>
+              <span className="font-medium">{email}</span>
+              <span className="block text-muted-foreground">
+                First time? Accept the AWS confirmation email, or alerts can't reach you.
+              </span>
+            </p>
+          </div>
+        )}
+        {telegramChatId && (
+          <div className="flex items-start gap-2">
+            <Send aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+            <p>
+              Telegram chat <span className="font-mono">{telegramChatId}</span>
+              <span className="block text-muted-foreground">
+                Open the Fog Mode bot and press Start if you haven't.
+              </span>
+            </p>
+          </div>
+        )}
+        {!email && !telegramChatId && (
+          <p className="text-muted-foreground">No alerts set. Keep this page open.</p>
+        )}
+        <p className="text-xs text-muted-foreground">At most {4} alerts per journey.</p>
+        {ownerKey && <StopAlerts tripId={trip.tripId} ownerKey={ownerKey} />}
+      </CardContent>
+    </Card>
+  );
+}
 
-  const loadTrip = useCallback(async () => {
-    if (!tripId) {
-      setError("Missing trip ID in the URL.");
-      return;
-    }
-    setRefreshing(true);
+/**
+ * The owner's way out: deletes the trip, so the engine sends nothing more and stops polling
+ * trains nobody else watches. Asks first, because every link to the trip stops working.
+ */
+function StopAlerts({ tripId, ownerKey }: { tripId: string; ownerKey: string }) {
+  const navigate = useNavigate();
+  const [stopping, setStopping] = useState(false);
+  const [open, setOpen] = useState(false);
+  const done = (message: string) => {
+    toast.success(message, { description: "Check another journey whenever you like." });
+    // Replace, so Back doesn't return to a trip that's gone, with its key in the address.
+    navigate("/start", { replace: true });
+  };
+  const stop = async () => {
+    setStopping(true);
     try {
-      const next = await api.getTrip(tripId);
-      setTrip(next);
-      setError(null);
-      if (next.verdict) {
-        const nextVerdict = next.verdict;
-        setSnapshots((prev) => {
-          const exists = prev.some((snap) => snap.verdict.updatedAt === nextVerdict.updatedAt);
-          if (exists) return prev;
-          return [...prev, { verdict: nextVerdict, alertState: next.alertState }];
-        });
-      }
+      await api.deleteTrip(tripId, ownerKey);
+      done("Alerts stopped. Fog Mode no longer watches this journey.");
     } catch (caught) {
-      setError(caught instanceof ApiRequestError ? caught.message : "Something went wrong");
-    } finally {
-      setRefreshing(false);
+      if (caught instanceof ApiRequestError && caught.status === 404) {
+        done("This journey was already stopped.");
+        return;
+      }
+      toast.error(
+        caught instanceof ApiRequestError ? caught.message : "Couldn't stop the alerts. Try again.",
+      );
+      setStopping(false);
+      setOpen(false);
     }
-  }, [tripId]);
+  };
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => !stopping && setOpen(next)}>
+      <AlertDialogTrigger asChild>
+        <Button
+          variant="outline"
+          className="w-full border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive"
+        >
+          <BellOff aria-hidden="true" />
+          Stop alerts
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Stop alerts for this journey?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Fog Mode stops watching these trains and sends no more alerts. This page and every link
+            to it stop working, for you and for anyone you shared it with. This can't be undone, but
+            you can check the journey again from the start.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={stopping}>Keep watching</AlertDialogCancel>
+          <AlertDialogAction
+            className={buttonVariants({ variant: "destructive" })}
+            disabled={stopping}
+            onClick={(event) => {
+              // Stay open until the server answers.
+              event.preventDefault();
+              void stop();
+            }}
+          >
+            <BellOff aria-hidden="true" />
+            {stopping ? "Stopping…" : "Stop alerts"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
 
-  useEffect(() => {
-    void loadTrip();
-    const timer = setInterval(() => {
-      void loadTrip();
-    }, REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [loadTrip]);
+/**
+ * Shown to whoever created the trip (their link carries the owner key): a view-only link to
+ * share, and a reminder to keep their own, which is the only way to change the trip.
+ */
+function TripLinksCard({ tripId, ownerKey }: { tripId: string; ownerKey: string }) {
+  const copy = async (path: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}${path}`);
+      toast.success(`${what} copied.`);
+    } catch {
+      toast.error("Couldn't copy. Copy it from the address bar instead.");
+    }
+  };
+  return (
+    <Card className="gap-3 border-primary/40">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <KeyRound aria-hidden="true" className="size-4 text-primary" />
+          This is your private link
+        </CardTitle>
+        <CardDescription>
+          Only this page's link can change the trip. Bookmark it and keep it to yourself: we can't
+          send it again. To show someone your journey, share the view-only link.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
+        <Button onClick={() => void copy(tripPath(tripId), "View-only link")}>
+          <Eye aria-hidden="true" />
+          Copy view-only link
+        </Button>
+        <Button
+          variant="secondary"
+          onClick={() => void copy(privateTripPath(tripId, ownerKey), "Private link")}
+        >
+          <KeyRound aria-hidden="true" />
+          Copy my private link
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
 
-  const sendPhoneLocation = () => {
+function PhoneGpsCard({
+  tripId,
+  ownerKey,
+  onSent,
+}: {
+  tripId: string;
+  ownerKey: string | null;
+  onSent: () => void;
+}) {
+  const [sending, setSending] = useState(false);
+  const share = (key: string) => {
     if (!navigator.geolocation) {
-      setGpsStatus("Location is unavailable in this browser.");
+      toast.error("This browser can't read your location.");
       return;
     }
-    setSendingGps(true);
-    setGpsStatus(null);
+    setSending(true);
     navigator.geolocation.getCurrentPosition(
-      async (pos) => {
+      async (position) => {
         try {
-          const accepted = await api.postLocation(tripId, {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            accuracyMeters: pos.coords.accuracy,
-            observedAt: new Date(pos.timestamp).toISOString(),
+          const accepted = await api.postLocation(tripId, key, {
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracyMeters: position.coords.accuracy,
+            observedAt: new Date(position.timestamp).toISOString(),
           });
-          setGpsStatus(
+          toast.success(
             accepted.lastStation
-              ? `Phone location placed near ${accepted.lastStation.code} (source: ${accepted.source}). Refreshing verdict…`
-              : `Phone location accepted (source: ${accepted.source}). Refreshing verdict…`,
+              ? `Placed your train near ${accepted.lastStation.code}.`
+              : "Location received.",
+            { description: "The verdict updates in a few seconds." },
           );
-          await loadTrip();
+          onSent();
         } catch (caught) {
-          setGpsStatus(
-            caught instanceof ApiRequestError ? caught.message : "Could not send phone location.",
+          toast.error(
+            caught instanceof ApiRequestError ? caught.message : "Couldn't send your location.",
           );
         } finally {
-          setSendingGps(false);
+          setSending(false);
         }
       },
       (geoError) => {
-        setGpsStatus(`Couldn't read phone GPS: ${geoError.message}`);
-        setSendingGps(false);
+        toast.error(`Couldn't read your location: ${geoError.message}`);
+        setSending(false);
       },
       { enableHighAccuracy: true, timeout: 10_000 },
     );
   };
-
-  // Initial loading state
-  if (!trip && !error) {
-    return (
-      <section className="space-y-4" aria-busy="true">
-        <div className="rounded-xl border border-line bg-surface p-5">
-          <p className="text-base font-medium text-ink">Loading your trip from Fog Mode…</p>
-          <p className="mt-1 text-sm text-muted">
-            Fetching live status, uncertainty window, and backup services.
+  return (
+    <Card className="gap-3">
+      <CardHeader>
+        <CardTitle className="text-base">Train data stale?</CardTitle>
+        <CardDescription>
+          On board with no live updates? Your phone's position tells us where the train really is.
+          We keep only the nearest station.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {ownerKey ? (
+          <Button
+            variant="secondary"
+            onClick={() => share(ownerKey)}
+            disabled={sending}
+            className="w-full"
+          >
+            <LocateFixed aria-hidden="true" />
+            {sending ? "Reading your location…" : "Share my location once"}
+          </Button>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Only the person who created this trip can send a location, from the private link they
+            got then.
           </p>
-        </div>
-      </section>
-    );
-  }
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
-  // Initial error state (no trip data at all)
-  if (!trip && error) {
+function NightHistory({
+  history,
+  selected,
+  onSelect,
+}: {
+  history: VerdictSnapshot[];
+  selected: number | null;
+  onSelect: (index: number | null) => void;
+}) {
+  if (history.length < 2) return null;
+  const last = history.length - 1;
+  const index = selected ?? last;
+  const snapshot = history[index];
+  return (
+    <Card className="gap-3">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <History aria-hidden="true" className="size-4 text-primary" /> How tonight unfolded
+        </CardTitle>
+        <CardDescription>
+          {history.length} updates since you opened this page. Slide back to see any of them.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <Slider
+          min={0}
+          max={last}
+          step={1}
+          value={[index]}
+          onValueChange={([next]) => onSelect(next === undefined || next === last ? null : next)}
+          aria-label="Choose an update"
+        />
+        {snapshot && (
+          <p className="flex justify-between text-xs text-muted-foreground">
+            <span className="font-mono">{formatIstTime(snapshot.verdict.updatedAt)}</span>
+            <span>{percent(1 - snapshot.verdict.missProbability)}% to make every change</span>
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function DemoTools({ trip, verdict }: { trip: Trip; verdict: Verdict | null }) {
+  const [outage, setOutage] = useState(false);
+  const payload = buildReplayPayload(trip, outage, verdict?.updatedAt ?? trip.createdAt);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(payload);
+      toast.success("Replay request copied.");
+    } catch {
+      toast.error("Couldn't copy. Select the text instead.");
+    }
+  };
+  return (
+    <Collapsible>
+      <CollapsibleTrigger asChild>
+        <Button variant="ghost" size="sm" className="text-muted-foreground">
+          For the demo: replay this night
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-2 space-y-3 rounded-xl border bg-card p-4 text-sm">
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor="demo-outage">Simulate a 30-minute RailRadar outage</Label>
+          <Switch id="demo-outage" checked={outage} onCheckedChange={setOutage} />
+        </div>
+        <pre className="max-h-48 overflow-auto rounded-lg bg-background p-3 font-mono text-xs">
+          {payload}
+        </pre>
+        <Button size="sm" variant="secondary" onClick={copy}>
+          Copy replay request
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          Replays use recorded RailRadar updates. Station change times and fog spreads that weren't
+          measured use stated assumptions.
+        </p>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+function LoadingState() {
+  return (
+    <div className="mx-auto grid max-w-6xl gap-6 px-4 py-10 sm:px-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="space-y-4" role="status" aria-busy="true" aria-label="Loading your trip">
+        <Skeleton className="h-6 w-48" />
+        <Skeleton className="h-10 w-80 max-w-full" />
+        <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+      <Skeleton className="h-72 w-full" />
+    </div>
+  );
+}
+
+export function VerdictPage() {
+  const { tripId = "" } = useParams();
+  const ownerKey = ownerKeyFrom(useLocation().hash);
+  const live = useLiveTrip(tripId);
+  const now = useNow();
+  const [selected, setSelected] = useState<number | null>(null);
+  // Wide screens keep the extras in the sticky side column; narrow ones put them after the trains.
+  const wide = useMediaQuery("(min-width: 1024px)");
+  useChangeToasts(live.trip);
+
+  if (live.loading && !live.trip) return <LoadingState />;
+
+  if (!live.trip) {
+    const notFound = live.error?.status === 404;
     return (
-      <section className="space-y-4">
-        <div
-          className="rounded-xl border border-missed bg-missed-soft p-5 text-missed"
-          role="alert"
-        >
-          <h1 className="text-lg font-bold">Unable to load this trip</h1>
-          <p className="mt-1 text-sm">{error}</p>
-          <div className="mt-4 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => void loadTrip()}
-              className="min-h-11 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white"
-            >
-              Try again
-            </button>
-            <Link
-              to="/"
-              className="min-h-11 rounded-lg border border-line bg-surface px-4 py-2 text-sm font-semibold text-ink"
-            >
-              Enter another trip
-            </Link>
-          </div>
-        </div>
-      </section>
+      <div className="mx-auto max-w-xl px-4 py-16 sm:px-6">
+        <Alert variant="destructive">
+          <TriangleAlert aria-hidden="true" />
+          <AlertTitle>{notFound ? "We can't find this trip" : "Can't load this trip"}</AlertTitle>
+          <AlertDescription>
+            <p>
+              {notFound
+                ? "It may have finished more than a day ago, been stopped by the person who made it, or the link is incomplete."
+                : (live.error?.message ?? "Something went wrong.")}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {!notFound && (
+                <Button size="sm" onClick={() => void live.refresh()}>
+                  Try again
+                </Button>
+              )}
+              <Button size="sm" variant="outline" asChild>
+                <Link to="/start">Check another journey</Link>
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
+      </div>
     );
   }
 
-  if (!trip) return null;
-
-  const isScrubbing = selectedIdx !== null && snapshots[selectedIdx] !== undefined;
-  const activeSnapshot = isScrubbing ? snapshots[selectedIdx] : undefined;
-  const activeVerdict = activeSnapshot ? activeSnapshot.verdict : trip.verdict;
-  const activeState = activeSnapshot ? activeSnapshot.alertState : trip.alertState;
-  const insufficient = isInsufficientData(activeVerdict);
-  const stateCopy = activeState ? PLAIN_STATE_COPY[activeState] : null;
-  const makeChancePct = activeVerdict
-    ? Math.max(0, Math.min(100, Math.round((1 - activeVerdict.missProbability) * 100)))
-    : null;
-  const isStaleOrEstimate =
-    activeVerdict !== null &&
-    (activeVerdict.sourceLine.startsWith("Stale") ||
-      activeVerdict.sourceLine.startsWith("Estimate"));
-  const replayPayload = buildReplayPayload(
-    trip,
-    outageSwitch,
-    activeVerdict?.updatedAt ?? trip.createdAt,
+  const { trip } = live;
+  const snapshot = selected !== null ? live.history[selected] : undefined;
+  const verdict = snapshot?.verdict ?? trip.verdict;
+  const viewTrip: Trip = snapshot ? { ...trip, verdict, alertState: snapshot.alertState } : trip;
+  const rows = journeyRows(trip, verdict);
+  const changes = trip.legs.length - 1;
+  const extras = (
+    <div className="space-y-4">
+      <NightHistory history={live.history} selected={selected} onSelect={setSelected} />
+      <AlertsCard trip={trip} ownerKey={ownerKey} />
+      <PhoneGpsCard tripId={trip.tripId} ownerKey={ownerKey} onSent={() => void live.refresh()} />
+    </div>
   );
 
   return (
-    <section className="space-y-4">
-      {/* Header & route summary */}
-      <div className="rounded-xl border border-line bg-surface p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">
-              Change at {trip.changeStation}
-            </p>
-            <h1 className="mt-0.5 text-xl font-bold text-ink sm:text-2xl">
-              {trip.legs[0].trainNumber} → {trip.legs[1].trainNumber}
-            </h1>
-            <p className="text-sm text-muted">
-              {trip.legs[0].fromStation} → {trip.changeStation} → {trip.legs[1].toStation}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <AlertBadge state={activeState} />
-          </div>
-        </div>
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:py-12">
+      <header className="mb-6 space-y-3 lg:mb-8">
+        <p className="text-xs font-semibold tracking-[0.2em] text-muted-foreground uppercase">
+          Your journey · {trip.legs.length} trains · {changes}{" "}
+          {changes === 1 ? "change" : "changes"}
+        </p>
+        <h1 className="sr-only">Your journey</h1>
+        <RouteLine stations={routeStations(trip)} />
+        <LiveStatus
+          lastFetchedAt={live.lastFetchedAt}
+          now={now}
+          refreshing={live.refreshing}
+          failing={live.error !== null}
+          paused={snapshot !== undefined}
+          onRefresh={() => void live.refresh()}
+        />
+      </header>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs text-muted">
-          <span>
-            {isScrubbing
-              ? `Viewing snapshot ${selectedIdx + 1} of ${snapshots.length} (${formatIstTime(activeVerdict?.updatedAt ?? trip.createdAt)} IST)`
-              : "Auto-refreshes every 15s"}
-          </span>
-          <button
-            type="button"
-            onClick={() => void loadTrip()}
-            disabled={refreshing}
-            className="rounded-md border border-line px-2.5 py-1 font-medium text-ink hover:border-brand disabled:opacity-60"
-          >
-            {refreshing ? "Refreshing…" : "Refresh now"}
-          </button>
-        </div>
-      </div>
-
-      {/* Recorded / simulated notice */}
-      <div className="rounded-xl border border-line bg-surface px-4 py-3 text-xs text-muted">
-        <strong className="font-semibold text-ink">Note:</strong> Replay demos use recorded
-        RailRadar updates, and unmeasured station change times, fog spreads, and safety margins use
-        simulated assumptions.
-      </div>
-
-      {/* SNS email confirmation reminder & Telegram chat note */}
-      {trip.contact.email && (
-        <div className="rounded-xl border border-watch bg-watch-soft px-4 py-3 text-sm text-watch">
-          <strong className="font-semibold">Confirm your SNS email:</strong> AWS sent a confirmation
-          email to <span className="font-medium underline">{trip.contact.email}</span> — you must
-          accept it before alerts arrive.
-        </div>
-      )}
-      {trip.contact.telegramChatId && (
-        <div className="rounded-xl border border-line bg-surface px-4 py-3 text-xs text-muted">
-          Also sending alerts to Telegram chat ID{" "}
-          <span className="font-mono text-ink">{trip.contact.telegramChatId}</span> (open the bot
-          and press Start if you haven't started a chat yet).
-        </div>
-      )}
-
-      {/* Background refresh error banner */}
-      {error && (
-        <div
-          className="rounded-xl border border-missed bg-missed-soft px-4 py-3 text-sm text-missed"
-          role="alert"
-        >
-          Couldn't refresh latest API data: {error}
-        </div>
-      )}
-
-      {/* Waiting for first verdict */}
-      {!activeVerdict && (
-        <div className="rounded-xl border border-line bg-surface p-5">
-          <h2 className="text-lg font-semibold text-ink">Working out your first estimate…</h2>
-          <p className="mt-1 text-sm text-muted">
-            We've started watching both trains. Your first connection verdict will appear here
-            shortly.
-          </p>
-        </div>
-      )}
-
-      {/* Insufficient-data state */}
-      {activeVerdict && insufficient && (
-        <div className="rounded-xl border border-watch bg-watch-soft p-5 text-watch" role="status">
-          <h2 className="text-lg font-bold">Insufficient data for a reliable estimate</h2>
-          <p className="mt-1 text-sm">{activeVerdict.reason}</p>
-          <p className="mt-2 text-xs opacity-90">
-            Data source: {activeVerdict.sourceLine} · Updated{" "}
-            {formatIstTime(activeVerdict.updatedAt)} IST
-          </p>
-        </div>
-      )}
-
-      {/* Main verdict card */}
-      {activeVerdict && !insufficient && (
-        <>
-          <div className="space-y-4 rounded-xl border border-line bg-surface p-4 sm:p-5">
-            {stateCopy && (
-              <div>
-                <p className="text-lg font-bold text-ink">{stateCopy.headline}</p>
-                <p className="text-sm text-muted">{stateCopy.guidance}</p>
-              </div>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-lg border border-line bg-canvas p-3">
-                <p className="text-xs font-medium uppercase tracking-wide text-muted">
-                  Chance of making it
-                </p>
-                <p className="mt-1 text-3xl font-bold tabular-nums text-ink">{makeChancePct}%</p>
-                <p className="text-xs text-muted">
-                  {Math.round(activeVerdict.missProbability * 100)}% risk of missing
-                </p>
-              </div>
-
-              <div className="rounded-lg border border-line bg-canvas p-3">
-                <p className="text-xs font-medium uppercase tracking-wide text-muted">
-                  Arrival window at {trip.changeStation}
-                </p>
-                <p className="mt-1 text-lg font-bold tabular-nums text-ink">
-                  {formatIstTime(activeVerdict.arrivalRange.p10)} –{" "}
-                  {formatIstTime(activeVerdict.arrivalRange.p90)} IST
-                </p>
-                <p className="text-xs text-muted">
-                  Expected {formatIstTime(activeVerdict.arrivalRange.p50)} IST · Change time ~
-                  {Math.round(activeVerdict.transferMinutes.p50)} min
-                </p>
-              </div>
-            </div>
-
-            {/* Data source & freshness + phone GPS fallback */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas px-3 py-2.5">
-              <div className="text-sm">
-                <span className="font-medium text-ink">Source:</span>{" "}
-                <span className={isStaleOrEstimate ? "font-semibold text-risk" : "text-ink"}>
-                  {activeVerdict.sourceLine}
-                </span>
-                <span className="ml-2 text-xs text-muted">
-                  (updated {formatIstTime(activeVerdict.updatedAt)} IST)
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={sendPhoneLocation}
-                disabled={sendingGps}
-                className="min-h-10 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60"
-              >
-                {sendingGps ? "Sending GPS…" : "Share phone GPS"}
-              </button>
-            </div>
-            {gpsStatus && <p className="text-xs text-muted">{gpsStatus}</p>}
-
-            {/* 2-3 reasons from verdict */}
-            <div>
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
-                Why we think this
-              </h2>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink">
-                {buildVerdictReasons(trip, activeVerdict).map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-
-          {/* Next trains & Decide by */}
-          <div className="space-y-3 rounded-xl border border-line bg-surface p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-ink">Next trains if you miss it</h2>
-              {activeVerdict.decideBy && (
-                <span className="rounded-full bg-risk-soft px-3 py-1 text-xs font-semibold text-risk">
-                  Decide by {formatIstTime(activeVerdict.decideBy)} IST
-                </span>
-              )}
-            </div>
-
-            {activeVerdict.alternatives.length > 0 ? (
-              <ul className="space-y-2.5">
-                {activeVerdict.alternatives.map((alt) => {
-                  const pct = Math.round(alt.makeProbability * 100);
-                  const isSafe = alt.makeProbability >= SAFE_ALTERNATIVE_PROBABILITY;
-                  return (
-                    <li
-                      key={`${alt.trainNumber}-${alt.departure}`}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas p-3"
-                    >
-                      <div>
-                        <p className="font-semibold text-ink">
-                          Train {alt.trainNumber} · leaves {formatIstTime(alt.departure)} IST
-                        </p>
-                        <p className="text-xs text-muted">
-                          {alt.expectedArrival
-                            ? `Scheduled arrival ${formatIstTime(alt.expectedArrival)} IST · `
-                            : ""}
-                          scheduled, live delay unknown
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold tabular-nums text-ink">{pct}%</span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                            isSafe ? "bg-ok-soft text-ok" : "bg-risk-soft text-risk"
-                          }`}
-                        >
-                          {isSafe ? "Safe" : "Risky"}
-                        </span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="rounded-lg border border-line bg-canvas p-3 text-sm text-muted">
-                No viable later service met the safety margin (scheduled, live delay unknown).
-              </p>
-            )}
-          </div>
-        </>
-      )}
-
-      {/* Demo replay & outage switch controls */}
-      <details className="rounded-xl border border-line bg-surface p-4 text-sm">
-        <summary className="cursor-pointer font-semibold text-ink">
-          Demo replay & outage controls (for video)
-        </summary>
-        <div className="mt-3 space-y-4">
-          {/* Time slider over real API snapshots polled in this session */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-muted">
-              <span>API snapshot timeline ({snapshots.length} captured)</span>
-              {isScrubbing && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedIdx(null)}
-                  className="font-semibold text-brand underline"
-                >
-                  Back to latest
-                </button>
-              )}
-            </div>
-            {snapshots.length > 1 ? (
-              <input
-                type="range"
-                min={0}
-                max={snapshots.length - 1}
-                value={selectedIdx ?? snapshots.length - 1}
-                onChange={(e) => setSelectedIdx(Number(e.target.value))}
-                aria-label="Replay snapshot time slider"
-                className="w-full accent-brand"
-              />
-            ) : (
-              <p className="text-xs text-muted">
-                Slider activates once multiple updates arrive from the API during a replay.
-              </p>
-            )}
-          </div>
-
-          {/* Outage switch generating the replayer payload */}
-          <div className="space-y-2 border-t border-line pt-3">
-            <label className="flex items-center justify-between gap-3">
-              <span>
-                <span className="block font-medium text-ink">Simulate RailRadar outage window</span>
-                <span className="block text-xs text-muted">
-                  No HTTP replay route exists in trips.openapi.yaml yet; toggles the{" "}
-                  <code>fault</code> block for <code>fogmode-dev-replayer</code>.
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                checked={outageSwitch}
-                onChange={(e) => {
-                  setOutageSwitch(e.target.checked);
-                  setCopiedPayload(false);
-                }}
-                className="h-5 w-5 accent-brand"
-              />
-            </label>
-            <pre className="overflow-x-auto rounded-lg border border-line bg-canvas p-2.5 text-xs text-ink">
-              {replayPayload}
-            </pre>
-            <button
-              type="button"
-              onClick={async () => {
-                await navigator.clipboard?.writeText(replayPayload);
-                setCopiedPayload(true);
-              }}
-              className="rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-medium text-ink hover:border-brand"
+      {snapshot && (
+        <Alert className="mb-6">
+          <History aria-hidden="true" />
+          <AlertTitle>Looking back at {formatIstTime(snapshot.verdict.updatedAt)}</AlertTitle>
+          <AlertDescription>
+            <Button
+              size="sm"
+              variant="link"
+              className="h-auto p-0"
+              onClick={() => setSelected(null)}
             >
-              {copiedPayload ? "Copied replay.json" : "Copy replay.json"}
-            </button>
-          </div>
-        </div>
-      </details>
-    </section>
+              Back to live
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+        <aside className="space-y-4 lg:sticky lg:top-[calc(var(--header-h)+1.5rem)] lg:order-2">
+          <Summary trip={viewTrip} verdict={verdict} />
+          {ownerKey && <TripLinksCard tripId={trip.tripId} ownerKey={ownerKey} />}
+          {wide && extras}
+        </aside>
+
+        <section aria-label="Every train and change" className="space-y-3 lg:order-1">
+          {rows.map((row) => (
+            <Fragment key={`${row.leg.runId}-${row.number}`}>
+              <LegRow row={row} last={row.change === null} />
+              {row.change && (
+                <div className="border-l-2 border-dashed border-border pl-4 sm:ml-[1.0625rem] sm:pl-6">
+                  <ConnectionCard
+                    connection={row.change.verdict}
+                    station={row.change.station}
+                    index={row.change.index}
+                    count={changes}
+                    departingTrain={trip.legs[row.change.index + 1]?.trainNumber ?? "Next train"}
+                    focused={verdict?.focus === row.change.index}
+                    offPlan={verdict ? isOffPlan(verdict, row.change.index) : false}
+                  />
+                </div>
+              )}
+            </Fragment>
+          ))}
+        </section>
+
+        {!wide && extras}
+      </div>
+
+      <div className="mt-8">
+        <DemoTools trip={trip} verdict={verdict} />
+      </div>
+    </div>
   );
 }

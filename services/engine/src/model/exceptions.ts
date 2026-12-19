@@ -1,12 +1,13 @@
 /**
- * Train exception rules (cancelled, partially_cancelled, diverted, rescheduled).
- * Overrides P_miss when a leg is cancelled or clearly bypasses the change station,
- * and lowers confidence with an explicit reason when diversion impact is ambiguous.
+ * Train exception rules (cancelled, partially_cancelled, diverted, rescheduled) for one
+ * connection: the train the passenger arrives on and the one they change to, at one station.
+ * Overrides P_miss when a train is cancelled or clearly bypasses the station, and lowers
+ * confidence with an explicit reason when a diversion's impact is ambiguous.
  */
-import type { AlertState, RunException, TrainRunUpdated, Trip } from "@fogmode/contracts";
+import type { AlertState, Leg, RunException, TrainRunUpdated } from "@fogmode/contracts";
 import { findStop } from "./arrival";
 
-/** Assumption: widen arrival uncertainty by 2x when a diversion's impact on changeStation is unclear. */
+/** Assumption: widen arrival uncertainty by 2x when a diversion's impact on the change station is unclear. */
 export const DIVERSION_UNCERTAINTY_SPREAD_MULTIPLIER = 2;
 
 export interface ExceptionEvaluation {
@@ -69,13 +70,19 @@ function evaluatesDiversionSkip(
   return "uncertain";
 }
 
-export function evaluateExceptions(input: {
-  trip: Trip;
-  leg1Update: TrainRunUpdated | null;
-  leg2Update: TrainRunUpdated | null;
-}): ExceptionEvaluation {
-  const { trip, leg1Update, leg2Update } = input;
-  const [leg1, leg2] = trip.legs;
+export interface ExceptionInput {
+  /** Where the passenger changes trains. */
+  station: string;
+  /** The train the passenger arrives on, and its latest update. */
+  arriving: { leg: Leg; update: TrainRunUpdated | null };
+  /** The train the passenger changes to, and its latest update. */
+  departing: { leg: Leg; update: TrainRunUpdated | null };
+}
+
+export function evaluateExceptions(input: ExceptionInput): ExceptionEvaluation {
+  const { station } = input;
+  const { leg: leg1, update: leg1Update } = input.arriving;
+  const { leg: leg2, update: leg2Update } = input.departing;
   const notes: string[] = [];
 
   let overrideState: AlertState | null = null;
@@ -93,22 +100,17 @@ export function evaluateExceptions(input: {
         shouldRankAlternatives = true;
         notes.push(`Train ${leg1.trainNumber} is cancelled.`);
       } else if (exc.type === "partially_cancelled") {
-        const impact = affectsStations(
-          exc,
-          leg1Update,
-          [leg1.fromStation, trip.changeStation],
-          trip.changeStation,
-        );
+        const impact = affectsStations(exc, leg1Update, [leg1.fromStation, station], station);
         if (impact === "affected") {
           overrideState = "LIKELY_MISSED";
           immediateAlert = true;
           shouldRankAlternatives = true;
           notes.push(
-            `Train ${leg1.trainNumber} is partially cancelled across your stretch to ${trip.changeStation}.`,
+            `Train ${leg1.trainNumber} is partially cancelled across your stretch to ${station}.`,
           );
         } else if (impact === "unaffected") {
           notes.push(
-            `Train ${leg1.trainNumber} is partially cancelled at ${exc.stationCode}, which does not affect your stretch to ${trip.changeStation}.`,
+            `Train ${leg1.trainNumber} is partially cancelled at ${exc.stationCode}, which does not affect your stretch to ${station}.`,
           );
         } else {
           uncertainDiversion = true;
@@ -117,16 +119,16 @@ export function evaluateExceptions(input: {
           );
         }
       } else if (exc.type === "diverted") {
-        const skipStatus = evaluatesDiversionSkip(exc, leg1Update, trip.changeStation);
+        const skipStatus = evaluatesDiversionSkip(exc, leg1Update, station);
         if (skipStatus === "skipped") {
           overrideState = "LIKELY_MISSED";
           immediateAlert = true;
           shouldRankAlternatives = true;
-          notes.push(`Train ${leg1.trainNumber} is diverted and skips ${trip.changeStation}.`);
+          notes.push(`Train ${leg1.trainNumber} is diverted and skips ${station}.`);
         } else {
           uncertainDiversion = true;
           notes.push(
-            `Train ${leg1.trainNumber} is diverted and current data cannot confirm whether it still stops at ${trip.changeStation}; confidence is lowered.`,
+            `Train ${leg1.trainNumber} is diverted and current data cannot confirm whether it still stops at ${station}; confidence is lowered.`,
           );
         }
       }
@@ -141,22 +143,17 @@ export function evaluateExceptions(input: {
         shouldRankAlternatives = true;
         notes.push(`Connecting train ${leg2.trainNumber} is cancelled.`);
       } else if (exc.type === "partially_cancelled") {
-        const impact = affectsStations(
-          exc,
-          leg2Update,
-          [trip.changeStation, leg2.toStation],
-          trip.changeStation,
-        );
+        const impact = affectsStations(exc, leg2Update, [station, leg2.toStation], station);
         if (impact === "affected") {
           overrideState = "LIKELY_MISSED";
           immediateAlert = true;
           shouldRankAlternatives = true;
           notes.push(
-            `Connecting train ${leg2.trainNumber} is partially cancelled across your stretch from ${trip.changeStation}.`,
+            `Connecting train ${leg2.trainNumber} is partially cancelled across your stretch from ${station}.`,
           );
         } else if (impact === "unaffected") {
           notes.push(
-            `Connecting train ${leg2.trainNumber} is partially cancelled at ${exc.stationCode}, which does not affect your stretch from ${trip.changeStation}.`,
+            `Connecting train ${leg2.trainNumber} is partially cancelled at ${exc.stationCode}, which does not affect your stretch from ${station}.`,
           );
         } else {
           notes.push(

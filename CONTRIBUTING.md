@@ -4,14 +4,14 @@ Two people, four days, one `main` branch that always works.
 
 ## Ownership
 
-| Path                                                    | Owner    | Reviewer |
-| ------------------------------------------------------- | -------- | -------- |
-| `infra/`                                                | Mrinal   | Prashant |
-| `services/ingest/`                                      | Mrinal   | Prashant |
-| `web/src/pages/trip-entry/`                             | Mrinal   | Prashant |
-| `services/engine/`                                      | Prashant | Mrinal   |
-| `web/` (shell, `pages/verdict/`, styles), `amplify.yml` | Prashant | Mrinal   |
-| `contracts/`                                            | Both     | Both     |
+| Path                                     | Owner    | Reviewer |
+| ---------------------------------------- | -------- | -------- |
+| `infra/`                                 | Mrinal   | Prashant |
+| `services/ingest/`                       | Mrinal   | Prashant |
+| `web/src/pages/trip-entry/`              | Mrinal   | Prashant |
+| `services/engine/`                       | Prashant | Mrinal   |
+| `web/` (shell, `pages/verdict/`, styles) | Prashant | Mrinal   |
+| `contracts/`                             | Both     | Both     |
 
 ## Branches and commits
 

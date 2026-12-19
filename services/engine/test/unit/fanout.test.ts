@@ -5,10 +5,11 @@ import { fanOutAlerts, MAX_CALLS_PER_ALERT, MAX_CALLS_PER_TRIP } from "../../src
 import type { UserAlerts } from "../../src/notify/sns";
 import { type CallProvider, MockCallProvider, type PlaceCallResult } from "../../src/notify/voice";
 import type { VoiceCallRecord } from "../../src/storage/voice-calls";
+import { connectionRef } from "../support/journey";
 
 function makeTrip(contactOverrides: Partial<Trip["contact"]> = {}): Trip {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tripId: "trip_fanout_1",
     createdAt: "2026-12-18T17:30:00+05:30",
     expiresAt: 1797716700,
@@ -21,7 +22,6 @@ function makeTrip(contactOverrides: Partial<Trip["contact"]> = {}): Trip {
       ...contactOverrides,
     },
     personFactor: "luggage",
-    changeStation: "CHG",
     legs: [
       {
         trainNumber: "12345",
@@ -43,9 +43,7 @@ function makeTrip(contactOverrides: Partial<Trip["contact"]> = {}): Trip {
     reference: {
       fetchedAt: "2026-12-18T17:30:02+05:30",
       delayProfiles: {},
-      coachPositions: {},
-      alternatives: [],
-      stationPlatformCount: 6,
+      connections: [connectionRef("CHG", { platformCount: 6 })],
     },
     verdict: null,
     alertState: "AT_RISK",
@@ -55,9 +53,12 @@ function makeTrip(contactOverrides: Partial<Trip["contact"]> = {}): Trip {
 
 function makeChange(overrides: Partial<ConnectionRiskChanged> = {}): ConnectionRiskChanged {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tripId: "trip_fanout_1",
     now: "2026-12-18T21:04:00+05:30",
+    station: "CHG",
+    connectionIndex: 0,
+    connectionCount: 1,
     previousState: "WATCH",
     state: "AT_RISK",
     previousRecommendedTrain: null,
@@ -71,6 +72,7 @@ function makeChange(overrides: Partial<ConnectionRiskChanged> = {}): ConnectionR
         departure: "2026-12-18T23:40:00+05:30",
         makeProbability: 0.93,
         expectedArrival: "2026-12-19T03:15:00+05:30",
+        keepsNextConnection: null,
       },
     ],
     push: true,

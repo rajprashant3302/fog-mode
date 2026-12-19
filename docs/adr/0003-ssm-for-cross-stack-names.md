@@ -1,6 +1,6 @@
 # 0003. Share resource names through SSM, not stack exports
 
-Status: Accepted (2026-12-18)
+Status: Accepted (2026-12-18) Superseded by [0005](0005-terraform-and-github-actions.md).
 
 ## Context
 

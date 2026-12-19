@@ -1,11 +1,17 @@
-import type { AlertState, ConnectionRiskChanged, Trip, Verdict } from "@fogmode/contracts";
+import type {
+  AlertState,
+  ConnectionRiskChanged,
+  ConnectionVerdict,
+  Trip,
+} from "@fogmode/contracts";
 import { ALERT_STATES } from "@fogmode/contracts";
 import { describe, expect, it } from "vitest";
 import { renderCallText, renderMessage } from "../../src/alerts/messages";
+import { connectionRef } from "../support/journey";
 
 function makeTrip(language?: "en" | "hi"): Trip {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tripId: "trip_call_1",
     createdAt: "2026-12-18T17:30:00+05:30",
     expiresAt: 1797716700,
@@ -17,7 +23,6 @@ function makeTrip(language?: "en" | "hi"): Trip {
       callConsent: true,
     },
     personFactor: "luggage",
-    changeStation: "CHG",
     legs: [
       {
         trainNumber: "12345",
@@ -39,9 +44,7 @@ function makeTrip(language?: "en" | "hi"): Trip {
     reference: {
       fetchedAt: "2026-12-18T17:30:02+05:30",
       delayProfiles: {},
-      coachPositions: {},
-      alternatives: [],
-      stationPlatformCount: 6,
+      connections: [connectionRef("CHG", { platformCount: 6 })],
     },
     verdict: null,
     alertState: "AT_RISK",
@@ -49,10 +52,13 @@ function makeTrip(language?: "en" | "hi"): Trip {
   };
 }
 
-function makeVerdict(overrides: Partial<Verdict> = {}): Verdict {
+function makeVerdict(overrides: Partial<ConnectionVerdict> = {}): ConnectionVerdict {
   return {
-    updatedAt: "2026-12-18T21:04:00+05:30",
+    station: "CHG",
+    state: "AT_RISK",
     missProbability: 0.62,
+    scheduledArrival: "2026-12-18T22:30:00+05:30",
+    scheduledDeparture: "2026-12-18T22:50:00+05:30",
     arrivalRange: {
       p10: "2026-12-18T22:41:00+05:30",
       p50: "2026-12-18T22:58:00+05:30",
@@ -68,6 +74,7 @@ function makeVerdict(overrides: Partial<Verdict> = {}): Verdict {
         departure: "2026-12-18T23:40:00+05:30",
         makeProbability: 0.93,
         expectedArrival: "2026-12-19T03:15:00+05:30",
+        keepsNextConnection: null,
       },
     ],
     ...overrides,
@@ -89,7 +96,7 @@ describe("renderCallText", () => {
   describe.each(["en", "hi"] as const)("language %s", (language) => {
     it.each(ALERT_STATES)("renders a short, complete call script for state %s", (state) => {
       const trip = { ...makeTrip(language), alertState: state };
-      const verdict = makeVerdict();
+      const verdict = makeVerdict({ state });
       const res = renderCallText(verdict, trip);
 
       expect(res.language).toBe(language);
@@ -118,9 +125,12 @@ describe("renderCallText", () => {
   it("matches the email message state and recommended train", () => {
     const trip = makeTrip("en");
     const change: ConnectionRiskChanged = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       tripId: trip.tripId,
       now: "2026-12-18T21:04:00+05:30",
+      station: "CHG",
+      connectionIndex: 0,
+      connectionCount: 1,
       previousState: "AT_RISK",
       state: "LIKELY_MISSED",
       previousRecommendedTrain: "54321",
@@ -134,6 +144,7 @@ describe("renderCallText", () => {
           departure: "2026-12-19T00:15:00+05:30",
           makeProbability: 0.88,
           expectedArrival: "2026-12-19T04:00:00+05:30",
+          keepsNextConnection: null,
         },
       ],
       push: true,
@@ -167,6 +178,7 @@ describe("renderCallText", () => {
           departure: "2026-12-18T23:55:00+05:30",
           makeProbability: 0.45,
           expectedArrival: "2026-12-19T03:30:00+05:30",
+          keepsNextConnection: null,
         },
       ],
     });

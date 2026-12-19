@@ -7,7 +7,7 @@ import { MetricUnit } from "@aws-lambda-powertools/metrics";
 import { DETAIL_TYPE, type TrainRunUpdated } from "@fogmode/contracts";
 import type { EventPublisher } from "../events/publisher";
 import { logger, METRIC, metrics } from "../lib/observability";
-import type { RailRadarClient } from "../railradar/client";
+import { type RailRadarClient, REQUEST_TIMEOUT_MS } from "../railradar/client";
 import { RailRadarError } from "../railradar/errors";
 import { toLiveSnapshot } from "../railradar/mappers";
 import { CircuitBreaker } from "../resilience/circuit-breaker";
@@ -19,8 +19,11 @@ import { applyPoll, type PollOutcome, pollFields, type RunState, toTrainRunUpdat
 
 /** RailRadar allows 30 calls a minute on the free plan; a retried run can use four. */
 export const MAX_RUNS_PER_ROUND = 25;
-/** Leave this much of the Lambda's time to save state and publish. Unpolled runs stay due. */
-export const RESERVED_MS = 15_000;
+/**
+ * Leave this much of the Lambda's time to save state and publish. Calls and retries stop early
+ * enough to keep it; runs not polled stay due for the next round.
+ */
+export const RESERVED_MS = 10_000;
 
 export interface PollDeps {
   runs: TrainRunsRepository;
@@ -49,78 +52,86 @@ export async function pollDueRuns(deps: PollDeps, now: Date): Promise<PollSummar
   const breaker = new CircuitBreaker(await deps.runs.getCircuit());
   const client = await deps.railRadar();
   const events: TrainRunUpdated[] = [];
-  let rateLimit: RailRadarError | null = null;
+  const retry: RetryOptions = { ...deps.retry, timeLeftMs: () => deps.remainingMs() - RESERVED_MS };
+  // Whatever happens below, the engine hears about every run polled and the breaker is saved.
+  try {
+    await pollRuns();
+  } finally {
+    await deps.publisher.publish(DETAIL_TYPE.trainRunUpdated, events);
+    await deps.runs.putCircuit(breaker.toJSON());
+  }
+  return summary;
 
-  for (const runId of runIds) {
-    if (deps.remainingMs() < RESERVED_MS) break;
-    const state = await deps.runs.getState(runId);
-    if (!state) continue;
+  async function pollRuns(): Promise<void> {
+    let rateLimit: RailRadarError | null = null;
 
-    let outcome: PollOutcome;
-    if (rateLimit || !breaker.allowsCall(now)) {
-      // No call this round. Recorded too, so a replay shows the same gap.
-      outcome = {
-        kind: "failed",
-        error: { code: rateLimit ? rateLimit.code : "CIRCUIT_OPEN", httpStatus: null },
-        retryAfterSeconds: rateLimit?.retryAfterSeconds ?? null,
-      };
-      summary.skipped += 1;
-      await record(deps, state, clock(), { error: { ...outcome.error, skipped: true } });
-    } else {
-      try {
-        const body = await callWithRetry(
-          () => client.getLive(state.trainNumber, state.startDate),
-          deps.retry,
-        );
-        await record(deps, state, clock(), body);
-        outcome = { kind: "ok", snapshot: toLiveSnapshot(body) };
-        breaker.recordSuccess();
-        summary.polled += 1;
-      } catch (error) {
-        if (!(error instanceof RailRadarError)) throw error;
-        await record(deps, state, clock(), {
-          error: { code: error.code, httpStatus: error.httpStatus, message: error.message },
-        });
+    for (const runId of runIds) {
+      if (deps.remainingMs() - RESERVED_MS < REQUEST_TIMEOUT_MS) break;
+      const state = await deps.runs.getState(runId);
+      if (!state) continue;
+
+      let outcome: PollOutcome;
+      if (rateLimit || !breaker.allowsCall(now)) {
+        // No call this round. Recorded too, so a replay shows the same gap.
         outcome = {
           kind: "failed",
-          error: { code: error.code, httpStatus: error.httpStatus },
-          retryAfterSeconds: error.retryAfterSeconds,
+          error: { code: rateLimit ? rateLimit.code : "CIRCUIT_OPEN", httpStatus: null },
+          retryAfterSeconds: rateLimit?.retryAfterSeconds ?? null,
         };
-        if (error.action === "retry" || error.action === "fatal") breaker.recordFailure(now);
-        if (error.action === "back_off") rateLimit = error;
-        metrics.addMetric(METRIC.railRadarFailures, MetricUnit.Count, 1);
-        logger.warn("RailRadar poll failed", { runId, code: error.code, action: error.action });
-        summary.failed += 1;
+        summary.skipped += 1;
+        await record(deps, state, clock(), { error: { ...outcome.error, skipped: true } });
+      } else {
+        try {
+          const body = await callWithRetry(
+            () => client.getLive(state.trainNumber, state.startDate),
+            retry,
+          );
+          await record(deps, state, clock(), body);
+          outcome = { kind: "ok", snapshot: toLiveSnapshot(body) };
+          breaker.recordSuccess();
+          summary.polled += 1;
+        } catch (error) {
+          if (!(error instanceof RailRadarError)) throw error;
+          await record(deps, state, clock(), {
+            error: { code: error.code, httpStatus: error.httpStatus, message: error.message },
+          });
+          outcome = {
+            kind: "failed",
+            error: { code: error.code, httpStatus: error.httpStatus },
+            retryAfterSeconds: error.retryAfterSeconds,
+          };
+          if (error.action === "retry" || error.action === "fatal") breaker.recordFailure(now);
+          if (error.action === "back_off") rateLimit = error;
+          metrics.addMetric(METRIC.railRadarFailures, MetricUnit.Count, 1);
+          logger.warn("RailRadar poll failed", { runId, code: error.code, action: error.action });
+          summary.failed += 1;
+        }
       }
+
+      const next = applyPoll(state, outcome, now);
+      const event = toTrainRunUpdated(next, now);
+      const plan = planNextPoll({
+        now,
+        focusTimes: next.focusTimes,
+        delayMinutes: next.delayMinutes,
+        runStatus: next.runStatus,
+        rateLimited: outcome.kind === "failed" && outcome.error.code === "TOO_MANY_REQUESTS",
+        retryAfterSeconds: outcome.kind === "failed" ? outcome.retryAfterSeconds : null,
+      });
+      if (plan.stop) summary.stopped += 1;
+
+      await deps.runs.updateState(
+        runId,
+        {
+          ...pollFields(next),
+          lastUpdate: event,
+          ...(plan.stop ? {} : { nextPollAt: plan.nextPollAt }),
+        },
+        plan.stop ? ["pollStatus", "nextPollAt"] : [],
+      );
+      events.push(event);
     }
-
-    const next = applyPoll(state, outcome, now);
-    const event = toTrainRunUpdated(next, now);
-    const plan = planNextPoll({
-      now,
-      focusAt: next.focusAt,
-      delayMinutes: next.delayMinutes,
-      runStatus: next.runStatus,
-      rateLimited: outcome.kind === "failed" && outcome.error.code === "TOO_MANY_REQUESTS",
-      retryAfterSeconds: outcome.kind === "failed" ? outcome.retryAfterSeconds : null,
-    });
-    if (plan.stop) summary.stopped += 1;
-
-    await deps.runs.updateState(
-      runId,
-      {
-        ...pollFields(next),
-        lastUpdate: event,
-        ...(plan.stop ? {} : { nextPollAt: plan.nextPollAt }),
-      },
-      plan.stop ? ["pollStatus", "nextPollAt"] : [],
-    );
-    events.push(event);
   }
-
-  await deps.publisher.publish(DETAIL_TYPE.trainRunUpdated, events);
-  await deps.runs.putCircuit(breaker.toJSON());
-  return summary;
 }
 
 async function record(

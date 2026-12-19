@@ -10,10 +10,14 @@ import type { Trip } from "./generated/trip";
 
 export type {
   ApiErrorBody,
+  CreatedTrip,
   CreateTripLeg,
   CreateTripRequest,
   LocationAccepted,
   LocationFix,
+  PublicTrip,
+  StationSearchResponse,
+  StationSuggestion,
 } from "./api";
 export type {
   AlertState,
@@ -26,10 +30,18 @@ export type {
   Stop,
   TrainRunUpdated,
 } from "./generated/train-run-updated";
-export type { Leg, Reference, Trip, Verdict } from "./generated/trip";
+export type {
+  ConnectionReference,
+  ConnectionVerdict,
+  Leg,
+  Reference,
+  Trip,
+  Verdict,
+} from "./generated/trip";
 export type { TripTick } from "./generated/trip-tick";
+export { type Connection, connectionsOf } from "./journey";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const EVENT_SOURCE = {
   ingest: "fogmode.ingest",
@@ -53,7 +65,11 @@ export const ALERT_STATES = [
 
 export type PersonFactor = Trip["personFactor"];
 
-/** The only trip fields the engine writes. IAM enforces the same list (services/engine/template.yaml). */
+/** Most trains a journey can have; one fewer than this is the most changes. */
+export const MAX_LEGS = 4;
+export const MIN_LEGS = 2;
+
+/** The only trip fields the engine writes. IAM enforces the same list (infra/terraform/modules/engine). */
 export const ENGINE_OWNED_TRIP_FIELDS = [
   "verdict",
   "alertState",

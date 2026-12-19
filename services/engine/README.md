@@ -1,7 +1,8 @@
 # Engine service (`@fogmode/engine`)
 
-Owner: Prashant. Turns train updates into a verdict: the chance of missing the connection, an
-alert state that doesn't flap, the next trains, and a message only when it matters.
+Owner: Prashant. Turns train updates into a verdict for a journey of two to four trains: the
+chance of missing each change, an alert state per change that doesn't flap, the next trains (and
+whether each keeps the change after it), and a message only when it matters.
 
 ```text
 src/
@@ -9,12 +10,14 @@ src/
 │   ├── risk-engine.ts          EventBridge: TrainRunUpdated, TripTick -> verdict, alerts
 │   └── telegram-notifier.ts    SNS -> Telegram
 ├── model/
-│   ├── arrival.ts              A1: leg 1 arrival samples (staleness widens the late tail)
-│   ├── departure.ts            D2: leg 2 departure samples
-│   ├── transfer.ts             T: change time from walking distance, stairs and the person
-│   ├── fog.ts                  Shared fog factor linking both legs
-│   ├── simulate.ts             Monte Carlo: P_miss = share of samples with D2 - A1 - T < 0
+│   ├── arrival.ts              A_i: arriving train's samples (staleness widens the late tail)
+│   ├── departure.ts            D_i+1: onward train's departure samples
+│   ├── transfer.ts             T_i: change time from walking distance, stairs and the person
+│   ├── fog.ts                  Fog factor shared by every train on a sampled night
+│   ├── exceptions.ts           Cancellations, reschedules, diversions that override the odds
+│   ├── simulate.ts             Monte Carlo per change and for the whole journey
 │   └── random.ts               Seeded random numbers, so replays repeat exactly
+├── journey/evaluate.ts         Every change: resolve made/missed, simulate, focus, reasons
 ├── alerts/
 │   ├── states.ts               ON_TRACK, WATCH, AT_RISK, LIKELY_MISSED with hysteresis
 │   ├── policy.ts               When to push: fresh news, at most four, deadline-aware
@@ -25,8 +28,7 @@ src/
 ├── notify/                     SNS user alerts and the Telegram Bot API
 ├── events/                     ConnectionRiskChanged builder and EventBridge publisher
 └── lib/                        Settings, IST clock, Powertools instances, notImplemented
-test/unit/                      Vitest; specs.test.ts lists behaviour still to build
-template.yaml                   SAM stack
+test/unit/                      Vitest
 ```
 
 ## Develop
@@ -39,15 +41,11 @@ npm test -w @fogmode/engine
 npm run typecheck -w @fogmode/engine
 ```
 
-Until ingest emits real events, test against `contracts/examples/*.json` with `loadExample` from
-`@fogmode/contracts/testing`. Tests written with `it.fails(...)` describe behaviour still to
-build: change them to `it` once the code works.
+Test against `contracts/examples/*.json` with `loadExample` from `@fogmode/contracts/testing`.
 
 ## Deploy
 
-```powershell
-./scripts/deploy.ps1 -Stack engine
-```
-
-The shared stack must be deployed first. The engine can write only `verdict`, `alertState` and
-`pushCount` on a trip: IAM enforces it (`WriteVerdictFieldsOnly` in `template.yaml`).
+Every push to `main` deploys dev, then prod after approval
+([docs/runbook.md](../../docs/runbook.md)). The resources are in
+[infra/terraform/modules/engine](../../infra/terraform/modules/engine). The engine can write only
+`verdict`, `alertState` and `pushCount` on a trip: its IAM policy enforces it.

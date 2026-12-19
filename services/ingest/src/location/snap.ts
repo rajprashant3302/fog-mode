@@ -1,5 +1,5 @@
 /**
- * Snap a phone location fix to leg 1's route, so the phone can stand in for RailRadar.
+ * Snap a phone location fix to the current train's route, so the phone can stand in for RailRadar.
  *
  * The route comes from RailRadar's /route endpoint and is cached in S3 (storage/routes.ts).
  * Only the snapped position is stored, never the raw coordinates. A fix is rejected when it is

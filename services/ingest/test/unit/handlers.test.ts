@@ -1,4 +1,4 @@
-/** Every handler in src/handlers must load and export `handler`, as template.yaml expects. */
+/** Every handler in src/handlers must load and export `handler`, as Terraform's index.handler expects. */
 import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 

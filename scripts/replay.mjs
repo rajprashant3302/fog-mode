@@ -73,7 +73,7 @@ console.log(`Payload:  ${payloadJson}`);
 
 if (dryRun) {
   console.log(
-    `\n[dry-run] Command:\naws lambda invoke --function-name ${functionName} --cli-binary-format raw-in-base64-out --payload '${payloadJson}' out.json`,
+    `\n[dry-run] Command:\naws lambda invoke --function-name ${functionName} --cli-read-timeout 0 --cli-connect-timeout 10 --cli-binary-format raw-in-base64-out --payload '${payloadJson}' out.json`,
   );
   process.exit(0);
 }
@@ -89,6 +89,12 @@ try {
       "invoke",
       "--function-name",
       functionName,
+      // A replay can run for minutes. The CLI's default 60 s read timeout would retry the call
+      // and start the same replay again.
+      "--cli-read-timeout",
+      "0",
+      "--cli-connect-timeout",
+      "10",
       "--cli-binary-format",
       "raw-in-base64-out",
       "--payload",

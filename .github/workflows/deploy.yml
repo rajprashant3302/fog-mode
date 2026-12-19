@@ -1,0 +1,72 @@
+# Push to main: checks -> build once -> deploy dev -> (approval) -> deploy prod, using the same
+# Lambda bundles in both. Run by hand from the Actions tab to redeploy one environment.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - docs/**
+      - .github/dependabot.yml
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        type: choice
+        options: [dev, prod]
+        default: dev
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
+  build:
+    name: Bundle Lambdas
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @fogmode/ingest -w @fogmode/engine
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lambda-bundles
+          path: |
+            services/ingest/dist
+            services/engine/dist
+          if-no-files-found: error
+          retention-days: 14
+
+  dev:
+    needs: build
+    if: github.event_name == 'push' || inputs.environment == 'dev'
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: dev
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write
+
+  prod:
+    needs: [build, dev]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      ((github.event_name == 'push' && needs.dev.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod'))
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: prod
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write

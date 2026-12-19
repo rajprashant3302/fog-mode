@@ -18,5 +18,6 @@ describe("held-out backtest", () => {
     const report = formatBacktestReport(summary);
     expect(report).toContain("simulated data, not real-world accuracy");
     expect(report).toContain("| Rule |");
-  });
+    // Simulates thousands of trips: seconds of CPU, more when other test files run alongside.
+  }, 30_000);
 });

@@ -91,6 +91,7 @@ async function publishMessageChannel(
     channel,
     subject,
     text,
+    ...(channel === "email" && trip.contact.email ? { email: trip.contact.email } : {}),
     ...(channel === "telegram" && trip.contact.telegramChatId
       ? { telegramChatId: trip.contact.telegramChatId }
       : {}),

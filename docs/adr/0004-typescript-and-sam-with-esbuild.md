@@ -1,6 +1,6 @@
 # 0004. TypeScript everywhere; SAM templates; esbuild bundles
 
-Status: Accepted (2026-12-18)
+Status: Accepted (2026-12-18) The SAM part is superseded by [0005](0005-terraform-and-github-actions.md).
 
 ## Context
 

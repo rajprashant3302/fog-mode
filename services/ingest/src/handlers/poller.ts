@@ -1,7 +1,7 @@
 /**
  * Poll RailRadar for every train run that is due, then tell the engine what changed.
  *
- * Trigger: EventBridge Scheduler, every minute (PollerFunction in template.yaml). Owner: Mrinal.
+ * Trigger: EventBridge Scheduler, every minute (infra/terraform/modules/ingest/schedules.tf). Owner: Mrinal.
  * The work is in runs/poll.ts; how often each run is polled is in runs/schedule.ts.
  */
 import { injectLambdaContext } from "@aws-lambda-powertools/logger/middleware";
@@ -14,7 +14,7 @@ import { logger, metrics, tracer } from "../lib/observability";
 import { getServices } from "../lib/services";
 import { type PollSummary, pollDueRuns } from "../runs/poll";
 
-/** Input set in template.yaml: the time the scheduler meant to run, as the poll's clock. */
+/** Input the schedule sends (schedules.tf): the time the scheduler meant to run, as the poll's clock. */
 export interface ScheduledInput {
   scheduledTime?: string;
 }

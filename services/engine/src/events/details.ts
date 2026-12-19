@@ -13,6 +13,10 @@ export { DETAIL_TYPE };
 export interface RiskChange {
   tripId: string;
   now: Date;
+  /** The connection this change is about: its station, index and how many the journey has. */
+  station: string;
+  connectionIndex: number;
+  connectionCount: number;
   previousState: AlertState | null;
   state: AlertState;
   previousRecommendedTrain?: string | null;
@@ -30,6 +34,9 @@ export function connectionRiskChanged(change: RiskChange): ConnectionRiskChanged
     schemaVersion: SCHEMA_VERSION,
     tripId: change.tripId,
     now: toIstIso(change.now),
+    station: change.station,
+    connectionIndex: change.connectionIndex,
+    connectionCount: change.connectionCount,
     previousState: change.previousState,
     state: change.state,
     previousRecommendedTrain: change.previousRecommendedTrain ?? null,

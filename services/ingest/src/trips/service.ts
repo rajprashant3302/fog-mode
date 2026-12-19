@@ -1,8 +1,10 @@
 /**
  * What the trips API does: create, read and delete trips, and take phone location fixes.
  *
- * Creating a trip checks both legs with RailRadar, starts watching both runs, saves the trip and
- * sends the engine a first TrainRunUpdated for each run, so a verdict appears within seconds.
+ * Creating a trip checks every leg and every change of trains with RailRadar, starts watching
+ * every run, saves the trip and sends the engine a first TrainRunUpdated for each run, so a
+ * verdict appears within seconds. It also hands out the trip's owner key, once: deleting the
+ * trip or sending a location for it needs that key (owner-key.ts).
  */
 
 import { randomUUID } from "node:crypto";
@@ -29,6 +31,7 @@ import { callWithRetry, type RetryOptions } from "../resilience/retry";
 import { planNextPoll } from "../runs/schedule";
 import {
   applyPoll,
+  mergeFocusTimes,
   newRunState,
   type PhoneFix,
   pollFields,
@@ -39,8 +42,10 @@ import type { RouteStore } from "../storage/routes";
 import type { TrainRunsRepository } from "../storage/train-runs";
 import type { TripsRepository } from "../storage/trips";
 import { ApiError, upstreamUnavailable } from "./errors";
+import { hashOwnerKey, isOwnerKey, newOwnerKey, notTripOwner } from "./owner-key";
 import {
   arrivalAt,
+  changesOf,
   checkConnection,
   fetchReference,
   type ResolvedLeg,
@@ -73,23 +78,25 @@ export class TripsService {
     this.newTripId = deps.newTripId ?? randomUUID;
   }
 
-  async create(request: CreateTripRequest): Promise<Trip> {
+  /** A new trip, and its owner key: the only time the key is ever sent. */
+  async create(request: CreateTripRequest): Promise<{ trip: Trip; ownerKey: string }> {
     const now = this.clock();
     const client = await this.deps.railRadar();
-    const legs = await Promise.all([
-      resolveLeg(client, request.legs[0], 0, this.deps.retry),
-      resolveLeg(client, request.legs[1], 1, this.deps.retry),
-    ]);
-    const { arrives, departs } = checkConnection(legs[0], legs[1]);
-    const reference = await fetchReference(
-      client,
-      legs,
-      request.changeStation,
-      now,
-      this.deps.retry,
+    const legs = await Promise.all(
+      request.legs.map((leg, index) => resolveLeg(client, leg, index, this.deps.retry)),
     );
+    const changes = changesOf(legs).map((change) => ({
+      ...change,
+      ...checkConnection(change.arriving, change.departing, change.index),
+    }));
+    const [first, ...later] = changes;
+    const last = changes.at(-1);
+    if (!first || !last) {
+      throw new ApiError(400, "VALIDATION_ERROR", "Enter two to four trains", "legs");
+    }
+    const reference = await fetchReference(client, legs, now, this.deps.retry);
 
-    const finalArrival = arrivalAt(legs[1].to) ?? departs;
+    const finalArrival = arrivalAt(last.departing.to) ?? last.departs;
     const expiresAt = Math.floor(Date.parse(finalArrival) / 1000) + DAY_SECONDS;
     const trip: Trip = {
       schemaVersion: SCHEMA_VERSION,
@@ -104,24 +111,43 @@ export class TripsService {
         callConsent: request.contact.callConsent ?? false,
       },
       personFactor: request.personFactor,
-      legs: [legOf(legs[0]), legOf(legs[1])],
-      changeStation: request.changeStation,
+      legs: [
+        legOf(first.arriving),
+        legOf(first.departing),
+        ...later.map((change) => legOf(change.departing)),
+      ],
       reference,
       verdict: null,
       alertState: null,
       pushCount: 0,
     };
 
+    // A change makes both its trains matter: the arriving one as it gets in, the onward one as
+    // it leaves. A train in the middle of the journey matters at both ends. A run that serves
+    // two legs is watched once, with every time it matters.
+    const watches = new Map<string, { leg: ResolvedLeg; focusTimes: string[] }>();
+    const focusOn = (leg: ResolvedLeg, focus: string) => {
+      const watch = watches.get(leg.runId) ?? { leg, focusTimes: [] };
+      watch.focusTimes.push(focus);
+      watches.set(leg.runId, watch);
+    };
+    for (const change of changes) {
+      focusOn(change.arriving, change.arrives);
+      focusOn(change.departing, change.departs);
+    }
+
     // Watch the runs before saving the trip: a watch without a trip is harmless, a trip
     // without watches would never get a verdict.
-    const events = [
-      await this.watchRun(legs[0], arrives, trip.tripId, expiresAt, now),
-      await this.watchRun(legs[1], departs, trip.tripId, expiresAt, now),
-    ];
-    await this.deps.trips.create(trip);
+    const events = await Promise.all(
+      [...watches.values()].map(({ leg, focusTimes }) =>
+        this.watchRun(leg, focusTimes, trip.tripId, expiresAt, now),
+      ),
+    );
+    const ownerKey = newOwnerKey();
+    await this.deps.trips.create(trip, hashOwnerKey(ownerKey));
     await this.deps.publisher.publish(DETAIL_TYPE.trainRunUpdated, events);
     logger.info("Trip created", { tripId: trip.tripId, runIds: legs.map((leg) => leg.runId) });
-    return trip;
+    return { trip, ownerKey };
   }
 
   async get(tripId: string): Promise<Trip> {
@@ -130,8 +156,16 @@ export class TripsService {
     return trip;
   }
 
-  async delete(tripId: string): Promise<void> {
-    const trip = await this.get(tripId);
+  /** The trip, if `ownerKey` is its owner key. A missing trip is 404 whatever the key. */
+  private async owned(tripId: string, ownerKey: string): Promise<Trip> {
+    const owned = await this.deps.trips.getOwned(tripId);
+    if (!owned) throw tripNotFound();
+    if (!isOwnerKey(ownerKey, owned.ownerKeyHash)) throw notTripOwner();
+    return owned.trip;
+  }
+
+  async delete(tripId: string, ownerKey: string): Promise<void> {
+    const trip = await this.owned(tripId, ownerKey);
     await this.deps.trips.delete(tripId);
     for (const { runId } of trip.legs) {
       await this.deps.runs.removeWatch(runId, tripId);
@@ -143,7 +177,12 @@ export class TripsService {
     }
   }
 
-  async shareLocation(tripId: string, fix: LocationFix): Promise<LocationAccepted> {
+  async shareLocation(
+    tripId: string,
+    ownerKey: string,
+    fix: LocationFix,
+  ): Promise<LocationAccepted> {
+    const trip = await this.owned(tripId, ownerKey);
     const now = this.clock();
     const fixedAt = parseIso(fix.observedAt);
     if (fixedAt.getTime() > now.getTime() + MAX_FIX_AHEAD_MS) {
@@ -166,16 +205,15 @@ export class TripsService {
       );
     }
 
-    const trip = await this.get(tripId);
-    const leg = trip.legs[0];
+    const leg = currentLeg(trip);
     const state = await this.deps.runs.getState(leg.runId);
     if (!state)
-      throw new ApiError(409, "RUN_NOT_WATCHED", "This trip's first train isn't being watched");
+      throw new ApiError(409, "RUN_NOT_WATCHED", "This trip's current train isn't being watched");
 
     const route = await this.loadRoute(leg.trainNumber);
     const snapped = snapToRoute(fix.latitude, fix.longitude, route);
     if (snapped.offsetKm > MAX_OFFSET_KM) {
-      throw new ApiError(422, "NOT_ON_ROUTE", "You don't seem to be on the first train's route");
+      throw new ApiError(422, "NOT_ON_ROUTE", "You don't seem to be on your current train's route");
     }
 
     const point = snapped.lastStationIndex === null ? undefined : route[snapped.lastStationIndex];
@@ -201,7 +239,7 @@ export class TripsService {
   /** Seed or refresh the run's state from the response we just fetched, and add a watch. */
   private async watchRun(
     leg: ResolvedLeg,
-    focusAt: string,
+    focusTimes: readonly string[],
     tripId: string,
     expiresAt: number,
     now: Date,
@@ -217,13 +255,13 @@ export class TripsService {
     const polled = applyPoll(base, { kind: "ok", snapshot: leg.snapshot }, now);
     const state = {
       ...polled,
-      focusAt: earliest(existing?.focusAt, focusAt),
+      focusTimes: mergeFocusTimes(existing?.focusTimes ?? [], focusTimes),
       expiresAt: Math.max(existing?.expiresAt ?? 0, expiresAt),
     };
     const event = toTrainRunUpdated(state, now);
     const plan = planNextPoll({
       now,
-      focusAt: state.focusAt,
+      focusTimes: state.focusTimes,
       delayMinutes: state.delayMinutes,
       runStatus: state.runStatus,
     });
@@ -232,7 +270,7 @@ export class TripsService {
     if (existing) {
       await this.deps.runs.updateState(leg.runId, {
         ...pollFields(state),
-        focusAt: state.focusAt,
+        focusTimes: state.focusTimes,
         expiresAt: state.expiresAt,
         lastUpdate: event,
         ...polling,
@@ -244,7 +282,7 @@ export class TripsService {
     return event;
   }
 
-  /** Leg 1's route shape: from the S3 cache, or fetched once from RailRadar. */
+  /** A train's route shape: from the S3 cache, or fetched once from RailRadar. */
   private async loadRoute(trainNumber: string): Promise<RoutePoint[]> {
     const cached = await this.deps.routes.get(trainNumber);
     if (cached && cached.length >= 2) return cached;
@@ -275,6 +313,13 @@ function legOf(leg: ResolvedLeg): Trip["legs"][number] {
   };
 }
 
-function earliest(a: string | null | undefined, b: string): string {
-  return a && Date.parse(a) < Date.parse(b) ? a : b;
+/**
+ * The train the passenger is on now: the one arriving at the first change not yet made, or the
+ * last train once every change is made. Before the engine's first verdict, the first train.
+ */
+export function currentLeg(trip: Pick<Trip, "legs" | "verdict">): Trip["legs"][number] {
+  const connections = trip.verdict?.connections ?? [];
+  let index = 0;
+  while (index < trip.legs.length - 1 && connections[index]?.state === "MADE") index += 1;
+  return trip.legs[index] ?? trip.legs[0];
 }

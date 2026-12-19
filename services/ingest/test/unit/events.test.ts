@@ -39,6 +39,20 @@ describe("EventPublisher", () => {
     });
   });
 
+  it("starts a new call before 256 KB, for long trains with many stops", async () => {
+    eventBridge.on(PutEventsCommand).resolves({ FailedEntryCount: 0, Entries: [] });
+    const publisher = new EventPublisher("fogmode-test", new EventBridgeClient({}));
+
+    // Six events of about 60 KB: four fit in one call, two in the next.
+    await publisher.publish(
+      DETAIL_TYPE.trainRunUpdated,
+      Array.from({ length: 6 }, (_, n) => ({ n, stops: "x".repeat(60_000) })),
+    );
+
+    const calls = eventBridge.commandCalls(PutEventsCommand);
+    expect(calls.map((call) => call.args[0].input.Entries?.length)).toEqual([4, 2]);
+  });
+
   it("throws when EventBridge rejects entries", async () => {
     eventBridge.on(PutEventsCommand).resolves({
       FailedEntryCount: 1,

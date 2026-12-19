@@ -13,7 +13,7 @@ Run this quick test with someone who has never seen Fog Mode before. Stay quiet 
 
 ## What to watch for
 
-- **Where they hesitate:** Which fields on the trip form slow them down (e.g., station codes, boarding date for the second train, coach code, or contact fields)?
+- **Where they hesitate:** Which fields on the trip form slow them down (e.g., station codes, boarding date for a later train, adding a third train, coach code, or contact fields)?
 - **What they misread:** Do they confuse `"% chance of making it"` with `"% risk of missing"`, or read the `p10`–`p90` arrival window as scheduled vs delayed time?
 - **Next trains and `decide-by` time:** Do they quickly spot both the recommended backup train(s) and the `"Decide by HH:MM IST"` deadline?
 - **Label comprehension:** Do they understand what `"scheduled, live delay unknown"` means for those backup trains?

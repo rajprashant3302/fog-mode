@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { connectionsOf, type Trip } from "../src/index";
 import {
   contractErrors,
   listExamples,
@@ -87,7 +88,31 @@ describe("trips API", () => {
     ) as { openapi: string; paths: Record<string, unknown> };
     expect(spec.openapi).toMatch(/^3\.1/);
     expect(Object.keys(spec.paths)).toEqual(
-      expect.arrayContaining(["/trips", "/trips/{tripId}", "/trips/{tripId}/location"]),
+      expect.arrayContaining([
+        "/stations",
+        "/trips",
+        "/trips/{tripId}",
+        "/trips/{tripId}/location",
+      ]),
     );
+  });
+});
+
+describe("connectionsOf", () => {
+  it("pairs each leg with the next, at the station between them", () => {
+    const trip = loadExample<Trip>("trip.with-verdict");
+    const connections = connectionsOf(trip.legs);
+    expect(
+      connections.map((c) => [c.index, c.station, c.arriving.trainNumber, c.departing.trainNumber]),
+    ).toEqual([
+      [0, "CHG", "12345", "67890"],
+      [1, "MID", "67890", "24680"],
+    ]);
+    expect(connections).toHaveLength(trip.reference.connections.length);
+  });
+
+  it("has no connection for a single leg", () => {
+    const trip = loadExample<Trip>("trip.with-verdict");
+    expect(connectionsOf(trip.legs.slice(0, 1))).toEqual([]);
   });
 });

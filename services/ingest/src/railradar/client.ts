@@ -10,6 +10,9 @@ import { RailRadarError } from "./errors";
 
 export type JsonObject = Record<string, unknown>;
 
+/** A healthy RailRadar answers in well under a second; past this, give up and maybe retry. */
+export const REQUEST_TIMEOUT_MS = 5000;
+
 // Train numbers can contain spaces and "/", such as "7-SPL 1".
 const enc = encodeURIComponent;
 
@@ -29,7 +32,7 @@ export class RailRadarClient {
   constructor(options: RailRadarClientOptions) {
     this.apiKey = options.apiKey;
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.timeoutMs = options.timeoutMs ?? 8000;
+    this.timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
     this.fetchImpl = options.fetch ?? fetch;
   }
 
@@ -69,6 +72,14 @@ export class RailRadarClient {
   /** GET /trains/{n}/route: track geometry (GeoJSON, [lng, lat]) and station coordinates. */
   getRoute(trainNumber: string): Promise<JsonObject> {
     return this.get(`/trains/${enc(trainNumber)}/route`, { format: "geojson", stops: "true" });
+  }
+
+  /**
+   * GET /lookup/stations/compressed: every station as "CODE|Name" lines, stations in use first
+   * (meta.activeStationCount of them). One call a week at most: the trips Lambda caches it in S3.
+   */
+  getStationList(): Promise<JsonObject> {
+    return this.get("/lookup/stations/compressed", { lang: "en" });
   }
 
   /** GET a path and return the JSON body, or throw RailRadarError. Never logs the key. */
