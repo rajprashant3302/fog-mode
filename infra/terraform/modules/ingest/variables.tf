@@ -95,3 +95,10 @@ variable "recordings_bucket_arn" {
 variable "ops_alerts_topic_arn" {
   type = string
 }
+
+variable "jwt_secret" {
+  description = "HS256 signing secret for user session JWTs."
+  type        = string
+  sensitive   = true
+  default     = "fogmode-dev-jwt-secret-change-me"
+}

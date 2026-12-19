@@ -27,11 +27,44 @@ locals {
     EVENT_BUS_NAME              = var.event_bus_name
     TRIPS_TABLE_NAME            = var.trips_table_name
     TRAIN_RUNS_TABLE_NAME       = var.train_runs_table_name
+    USERS_TABLE_NAME            = aws_dynamodb_table.users.name
+    JWT_SECRET                  = var.jwt_secret
     RECORDINGS_BUCKET_NAME      = var.recordings_bucket_name
     RAILRADAR_API_KEY_PARAMETER = local.railradar_parameter_name
   }
 
   alarm_actions = [var.ops_alerts_topic_arn]
+}
+
+# Registered passenger accounts for JWT sign-in and saved alert contact defaults.
+resource "aws_dynamodb_table" "users" {
+  name         = "${var.name_prefix}-users"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "userId"
+
+  attribute {
+    name = "userId"
+    type = "S"
+  }
+
+  attribute {
+    name = "email"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "by-email"
+    projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "email"
+      key_type       = "HASH"
+    }
+  }
+
+  server_side_encryption {
+    enabled = true
+  }
 }
 
 # ------------------------------------------------------------------ shared policy pieces
@@ -216,6 +249,17 @@ data "aws_iam_policy_document" "trips_api" {
     sid       = "Trips"
     actions   = ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
     resources = [var.trips_table_arn]
+  }
+
+  statement {
+    sid = "Users"
+    actions = [
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:Query",
+      "dynamodb:UpdateItem",
+    ]
+    resources = [aws_dynamodb_table.users.arn, "${aws_dynamodb_table.users.arn}/index/*"]
   }
 
   statement {

@@ -25,6 +25,9 @@ resource "aws_apigatewayv2_integration" "trips" {
 
 resource "aws_apigatewayv2_route" "trips" {
   for_each = toset([
+    "POST /auth/signup",
+    "POST /auth/login",
+    "GET /auth/me",
     "POST /trips",
     "GET /trips/{tripId}",
     "DELETE /trips/{tripId}",
