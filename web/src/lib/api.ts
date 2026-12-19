@@ -1,11 +1,15 @@
 /** Client for the trips API (contracts/api/trips.openapi.yaml). Every page calls the API through here. */
 import type {
   ApiErrorBody,
+  AuthResponse,
   CreatedTrip,
   CreateTripRequest,
   LocationAccepted,
   LocationFix,
+  LoginRequest,
   PublicTrip,
+  PublicUser,
+  SignupRequest,
   StationSearchResponse,
 } from "@fogmode/contracts";
 
@@ -58,9 +62,25 @@ const tripPath = (tripId: string) => `/trips/${encodeURIComponent(tripId)}`;
 const asOwner = (ownerKey: string) => ({ authorization: `Bearer ${ownerKey}` });
 
 export const api = {
+  /** Create an account and receive a signed JWT session token. */
+  signup: (payload: SignupRequest) =>
+    request<AuthResponse>("/auth/signup", { method: "POST", body: JSON.stringify(payload) }),
+  /** Sign in with email and password and receive a JWT session token. */
+  login: (payload: LoginRequest) =>
+    request<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify(payload) }),
+  /** Verify the active JWT token and load the signed-in passenger profile. */
+  me: (token: string, signal?: AbortSignal) =>
+    request<{ user: PublicUser }>("/auth/me", {
+      signal,
+      headers: asOwner(token),
+    }),
   /** The new trip and its owner key, which the API never sends again. */
-  createTrip: (trip: CreateTripRequest) =>
-    request<CreatedTrip>("/trips", { method: "POST", body: JSON.stringify(trip) }),
+  createTrip: (trip: CreateTripRequest, token?: string | null) =>
+    request<CreatedTrip>("/trips", {
+      method: "POST",
+      body: JSON.stringify(trip),
+      headers: token ? asOwner(token) : undefined,
+    }),
   getTrip: (tripId: string, signal?: AbortSignal) =>
     request<PublicTrip>(tripPath(tripId), { signal }),
   deleteTrip: (tripId: string, ownerKey: string) =>

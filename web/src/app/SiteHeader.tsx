@@ -12,6 +12,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { Wordmark } from "@/components/Wordmark";
+import { useAuth } from "@/lib/auth-context";
 
 const NAV_LINKS = [
   { to: "/#how", label: "How it works" },
@@ -21,6 +22,7 @@ const NAV_LINKS = [
 /** Sticky, translucent header: wordmark, section links and the main call to action. */
 export function SiteHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { user, logout } = useAuth();
   const closeMenu = () => setMenuOpen(false);
 
   return (
@@ -40,6 +42,31 @@ export function SiteHeader() {
               {link.label}
             </Link>
           ))}
+          <Link
+            to="/guest"
+            className="rounded-md text-sm font-medium text-foreground transition-colors hover:text-primary"
+          >
+            Guest mode
+          </Link>
+          {user ? (
+            <>
+              <span className="text-sm text-muted-foreground">{user.name}</span>
+              <button
+                type="button"
+                onClick={logout}
+                className="cursor-pointer rounded-md text-sm font-medium text-foreground transition-colors hover:text-primary"
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
+            <Link
+              to="/auth"
+              className="rounded-md text-sm font-medium text-foreground transition-colors hover:text-primary"
+            >
+              Log in
+            </Link>
+          )}
           <Button asChild className="h-10 rounded-full px-[18px] font-semibold">
             <Link to="/start">Check my connection</Link>
           </Button>
@@ -79,6 +106,33 @@ export function SiteHeader() {
                     {link.label}
                   </Link>
                 ))}
+                <Link
+                  to="/guest"
+                  onClick={closeMenu}
+                  className="rounded-lg px-3 py-3 text-lg font-medium transition-colors hover:bg-accent hover:text-primary"
+                >
+                  Guest mode
+                </Link>
+                {user ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      logout();
+                      closeMenu();
+                    }}
+                    className="cursor-pointer rounded-lg px-3 py-3 text-left text-lg font-medium transition-colors hover:bg-accent hover:text-primary"
+                  >
+                    Sign out ({user.name})
+                  </button>
+                ) : (
+                  <Link
+                    to="/auth"
+                    onClick={closeMenu}
+                    className="rounded-lg px-3 py-3 text-lg font-medium transition-colors hover:bg-accent hover:text-primary"
+                  >
+                    Log in / Sign up
+                  </Link>
+                )}
               </nav>
               <SheetFooter className="border-t border-border p-5">
                 <Button asChild size="lg" className="h-12 rounded-full text-base font-semibold">

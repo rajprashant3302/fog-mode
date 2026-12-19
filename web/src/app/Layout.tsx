@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { AuthProvider } from "@/lib/auth-context";
 import { LOOKS } from "@/lib/daypart";
 import { DaypartProvider, useDaypart } from "@/lib/daypart-context";
 import { prefersReducedMotion, scrollToHash } from "@/lib/scroll";
@@ -59,9 +60,11 @@ function Toasts() {
 
 export function Layout() {
   return (
-    <DaypartProvider>
-      <Shell />
-    </DaypartProvider>
+    <AuthProvider>
+      <DaypartProvider>
+        <Shell />
+      </DaypartProvider>
+    </AuthProvider>
   );
 }
 
