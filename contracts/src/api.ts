@@ -69,6 +69,37 @@ export interface StationSearchResponse {
   stations: StationSuggestion[];
 }
 
+export type ContactLanguage = "en" | "hi";
+
+export interface PublicUser {
+  userId: string;
+  name: string;
+  email: string;
+  telegramUsername: string | null;
+  phone: string | null;
+  language: ContactLanguage;
+  createdAt: string;
+}
+
+export interface SignupRequest {
+  name: string;
+  email: string;
+  password: string;
+  telegramUsername?: string | null;
+  phone?: string | null;
+  language?: ContactLanguage | null;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: PublicUser;
+}
+
 export interface ApiErrorBody {
   error: {
     /**

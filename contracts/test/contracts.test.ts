@@ -89,6 +89,9 @@ describe("trips API", () => {
     expect(spec.openapi).toMatch(/^3\.1/);
     expect(Object.keys(spec.paths)).toEqual(
       expect.arrayContaining([
+        "/auth/signup",
+        "/auth/login",
+        "/auth/me",
         "/stations",
         "/trips",
         "/trips/{tripId}",

@@ -10,12 +10,17 @@ import type { Trip } from "./generated/trip";
 
 export type {
   ApiErrorBody,
+  AuthResponse,
+  ContactLanguage,
   CreatedTrip,
   CreateTripLeg,
   CreateTripRequest,
   LocationAccepted,
   LocationFix,
+  LoginRequest,
   PublicTrip,
+  PublicUser,
+  SignupRequest,
   StationSearchResponse,
   StationSuggestion,
 } from "./api";

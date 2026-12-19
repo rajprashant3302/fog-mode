@@ -15,6 +15,65 @@ servers:
       apiId:
         default: replace-me
 paths:
+  /auth/signup:
+    post:
+      operationId: signup
+      summary: Create a passenger account and return a JWT session token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignupRequest"
+      responses:
+        "201":
+          description: Account created with a signed bearer JWT token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /auth/login:
+    post:
+      operationId: login
+      summary: Sign in with email and password and return a JWT token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Signed in with a bearer JWT token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+  /auth/me:
+    get:
+      operationId: currentUser
+      summary: Return the authenticated passenger's profile
+      responses:
+        "200":
+          description: The signed-in passenger
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/PublicUser"
+        "401":
+          $ref: "#/components/responses/Error"
   /trips:
     post:
       operationId: createTrip
@@ -161,6 +220,72 @@ components:
       schema:
         type: string
   responses:
+    PublicUser:
+      type: object
+      additionalProperties: false
+      required: [userId, name, email, telegramUsername, phone, language, createdAt]
+      properties:
+        userId:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        telegramUsername:
+          type: [string, "null"]
+        phone:
+          type: [string, "null"]
+          pattern: "^\\+91[0-9]{10}$"
+        language:
+          enum: [en, hi]
+        createdAt:
+          type: string
+          format: date-time
+    SignupRequest:
+      type: object
+      additionalProperties: false
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+        telegramUsername:
+          type: [string, "null"]
+        phone:
+          type: [string, "null"]
+          pattern: "^\\+91[0-9]{10}$"
+        language:
+          type: [string, "null"]
+          enum: [en, hi, null]
+          default: en
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    AuthResponse:
+      type: object
+      additionalProperties: false
+      required: [token, user]
+      properties:
+        token:
+          type: string
+        user:
+          $ref: "#/components/schemas/PublicUser"
     Error:
       description: Error
       content:
@@ -285,6 +410,72 @@ components:
                 description: >-
                   Present when the name is a typo or two from what was typed rather than a match
                   for it. Close matches come after the exact ones.
+    PublicUser:
+      type: object
+      additionalProperties: false
+      required: [userId, name, email, telegramUsername, phone, language, createdAt]
+      properties:
+        userId:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        telegramUsername:
+          type: [string, "null"]
+        phone:
+          type: [string, "null"]
+          pattern: "^\\+91[0-9]{10}$"
+        language:
+          enum: [en, hi]
+        createdAt:
+          type: string
+          format: date-time
+    SignupRequest:
+      type: object
+      additionalProperties: false
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+        telegramUsername:
+          type: [string, "null"]
+        phone:
+          type: [string, "null"]
+          pattern: "^\\+91[0-9]{10}$"
+        language:
+          type: [string, "null"]
+          enum: [en, hi, null]
+          default: en
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    AuthResponse:
+      type: object
+      additionalProperties: false
+      required: [token, user]
+      properties:
+        token:
+          type: string
+        user:
+          $ref: "#/components/schemas/PublicUser"
     Error:
       type: object
       required: [error]
