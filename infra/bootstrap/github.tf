@@ -1,3 +1,8 @@
+locals {
+  # What GitHub puts before ":environment:<env>" or ":pull_request" in a token's sub claim.
+  github_subject = var.github_subject_prefix != "" ? var.github_subject_prefix : "repo:${var.github_repository}"
+}
+
 # GitHub Actions signs in with OIDC: no AWS access keys are stored in GitHub.
 #   - <project>-github-plan        read-only, any branch or pull request (terraform plan)
 #   - <project>-github-deploy-<env> one per GitHub environment; only jobs that name that environment
@@ -42,7 +47,7 @@ data "aws_iam_policy_document" "plan_trust" {
     condition {
       test     = "StringLike"
       variable = "${local.github_oidc_url}:sub"
-      values   = ["repo:${var.github_repository}:*"]
+      values   = ["${local.github_subject}:*"]
     }
   }
 }
@@ -96,7 +101,7 @@ data "aws_iam_policy_document" "deploy_trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.github_oidc_url}:sub"
-      values   = ["repo:${var.github_repository}:environment:${each.key}"]
+      values   = ["${local.github_subject}:environment:${each.key}"]
     }
   }
 }

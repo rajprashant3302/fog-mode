@@ -30,6 +30,12 @@ creating:
 - the read-only plan role, one deploy role per environment, and each environment's permissions
   boundary.
 
+If the repository uses GitHub's immutable OIDC subject claims, set `github_subject_prefix` in
+`infra/bootstrap/terraform.tfvars` first (this repository does), or every workflow fails with
+"Not authorized to perform sts:AssumeRoleWithWebIdentity". Check with
+`gh api repos/<owner>/<name>/actions/oidc/customization/sub`: if `use_immutable_subject` is true,
+copy its `sub_claim_prefix`.
+
 At the end it prints the values for step 2. Print them again any time with
 `terraform -chdir=infra/bootstrap output github_settings`. Run it again after changing
 `infra/bootstrap`; it is safe to repeat.

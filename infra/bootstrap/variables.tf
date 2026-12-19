@@ -25,6 +25,22 @@ variable "github_repository" {
   }
 }
 
+variable "github_subject_prefix" {
+  description = <<-EOT
+    How GitHub names the repository in its OIDC tokens' sub claim. Empty means the classic
+    repo:<owner>/<name>. A repository with immutable subject claims uses owner and repository IDs
+    instead; read its prefix with:
+      gh api repos/<owner>/<name>/actions/oidc/customization/sub --jq .sub_claim_prefix
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.github_subject_prefix == "" || startswith(var.github_subject_prefix, "repo:")
+    error_message = "The prefix starts with repo:, as the GitHub API returns it."
+  }
+}
+
 variable "environments" {
   description = "Environments that get a deploy role. Each must match a GitHub environment name."
   type        = set(string)
