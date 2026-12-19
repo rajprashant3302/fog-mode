@@ -9,7 +9,8 @@ resource "aws_apigatewayv2_api" "trips" {
   cors_configuration {
     allow_origins = var.cors_allow_origins
     allow_methods = ["GET", "POST", "DELETE", "OPTIONS"]
-    allow_headers = ["content-type"]
+    # authorization carries a trip's owner key on the routes that change it.
+    allow_headers = ["authorization", "content-type"]
     max_age       = 600
   }
 }
@@ -28,6 +29,7 @@ resource "aws_apigatewayv2_route" "trips" {
     "GET /trips/{tripId}",
     "DELETE /trips/{tripId}",
     "POST /trips/{tripId}/location",
+    "GET /stations",
   ])
 
   api_id    = aws_apigatewayv2_api.trips.id

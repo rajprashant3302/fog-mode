@@ -1,16 +1,45 @@
 /**
- * Trip entry: both legs, how fast the person moves, and where to send alerts. Owner: Mrinal.
+ * Trip entry: two to four trains, how fast the person moves, and where to send alerts.
+ * Owner: Mrinal.
  *
- * The second train starts where the first one ends, so the change station is typed once.
- * Errors from the API name a field (such as "legs[1].travelDate") and are shown next to it.
+ * Each train starts where the one before it ends, so a change station is typed once, as the
+ * earlier train's destination, and the next train picks it up. Errors from the API name a field
+ * (such as "legs[2].travelDate") and are shown next to it.
  */
-import type { CreateTripRequest, PersonFactor } from "@fogmode/contracts";
-import { type FormEvent, type InputHTMLAttributes, useState } from "react";
+import { type CreateTripRequest, MAX_LEGS, MIN_LEGS, type PersonFactor } from "@fogmode/contracts";
+import {
+  Accessibility,
+  ArrowDown,
+  Backpack,
+  Luggage,
+  PersonStanding,
+  Plus,
+  TrainFront,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import { type ComponentProps, type FormEvent, type ReactNode, useState } from "react";
 import { useNavigate } from "react-router";
-import { ApiRequestError, api } from "../../lib/api";
+import { StationField } from "@/components/StationField";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { ApiRequestError, api } from "@/lib/api";
+import { LOOKS } from "@/lib/daypart";
+import { useDaypart } from "@/lib/daypart-context";
+import { privateTripPath } from "@/lib/owner-key";
+import { stationName } from "@/lib/stations";
+import { cn } from "@/lib/utils";
+import { RouteLine } from "../verdict/parts";
 
 interface LegInput {
+  /** Stable across adds and removes, for React keys. */
+  key: number;
   trainNumber: string;
+  /** Typed for the first train only; every later train starts where the one before ends. */
   fromStation: string;
   toStation: string;
   travelDate: string;
@@ -19,19 +48,35 @@ interface LegInput {
 
 type Errors = Record<string, string>;
 
-const emptyLeg = (): LegInput => ({
-  trainNumber: "",
-  fromStation: "",
-  toStation: "",
-  travelDate: "",
-  coach: "",
-});
+const ORDINAL = ["first", "second", "third", "fourth"] as const;
+/** One example journey, so the placeholders read as a route: NDLS → CNB → BSB → PNBE → HWH. */
+const EXAMPLE_ROUTE = ["New Delhi", "Kanpur Central", "Varanasi", "Patna", "Howrah"] as const;
 
-const PERSON_FACTORS: { value: PersonFactor; label: string }[] = [
-  { value: "light", label: "Travelling light" },
-  { value: "luggage", label: "Heavy bags" },
-  { value: "elderly", label: "Elderly or slow walker" },
-  { value: "wheelchair", label: "Wheelchair (lifts and ramps only)" },
+const PERSON_FACTORS: { value: PersonFactor; label: string; hint: string; icon: ReactNode }[] = [
+  {
+    value: "light",
+    label: "Travelling light",
+    hint: "A bag you can run with",
+    icon: <Backpack aria-hidden="true" />,
+  },
+  {
+    value: "luggage",
+    label: "Heavy bags",
+    hint: "Suitcases, family in tow",
+    icon: <Luggage aria-hidden="true" />,
+  },
+  {
+    value: "elderly",
+    label: "Slower walker",
+    hint: "Elderly, or stairs are hard",
+    icon: <PersonStanding aria-hidden="true" />,
+  },
+  {
+    value: "wheelchair",
+    label: "Wheelchair",
+    hint: "Lifts and ramps only",
+    icon: <Accessibility aria-hidden="true" />,
+  },
 ];
 
 const STATION_CODE = /^[A-Z0-9]{1,10}$/;
@@ -39,81 +84,140 @@ const TRAIN_NUMBER = /^[0-9A-Za-z _/-]{1,20}$/;
 const TELEGRAM_CHAT_ID = /^-?\d+$/;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// The change station is typed once, as the first train's destination.
-const FIELD_ALIASES: Record<string, string> = {
-  changeStation: "legs[0].toStation",
-  "legs[1].fromStation": "legs[0].toStation",
-};
+/** Today in India, as YYYY-MM-DD, whatever the device's zone. */
+function todayInIndia(): string {
+  return new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+}
 
-// Tailwind classes shared by the form's pieces.
-const ui = {
-  group: "grid gap-3 rounded-lg border border-line bg-surface p-4",
-  legend: "px-1 font-semibold",
-  label: "grid gap-1 text-[0.9375rem]",
-  input:
-    "rounded-lg border border-line bg-surface px-3 py-2 text-base outline-brand focus:outline-2 aria-invalid:border-missed",
-  row: "grid gap-3 sm:grid-cols-2 sm:items-start",
-  note: "text-[0.8125rem]",
-};
+let nextKey = 0;
+const emptyLeg = (travelDate: string): LegInput => ({
+  key: nextKey++,
+  trainNumber: "",
+  fromStation: "",
+  toStation: "",
+  travelDate,
+  coach: "",
+});
 
-const inputId = (field: string) => `trip-${field.replace(/[^A-Za-z0-9]+/g, "-")}`;
+const fieldId = (field: string) => `trip-${field.replace(/[^A-Za-z0-9]+/g, "-")}`;
 
-function buildRequest(
-  legs: [LegInput, LegInput],
+/** A later train's start is the earlier train's destination: point errors about it there. */
+export function formField(field: string): string {
+  const match = /^legs\[(\d+)\]\.fromStation$/.exec(field);
+  const index = match ? Number(match[1]) : 0;
+  return index > 0 ? `legs[${index - 1}].toStation` : field;
+}
+
+export function buildRequest(
+  legs: readonly Omit<LegInput, "key">[],
   personFactor: PersonFactor,
   email: string,
   telegramChatId: string,
 ): CreateTripRequest {
-  const changeStation = legs[0].toStation.trim();
   return {
-    legs: [
-      { ...legs[0], coach: legs[0].coach.trim() || null },
-      {
-        ...legs[1],
-        fromStation: changeStation,
-        travelDate: legs[1].travelDate || legs[0].travelDate,
-        coach: legs[1].coach.trim() || null,
-      },
-    ],
-    changeStation,
+    legs: legs.map((leg, index) => ({
+      trainNumber: leg.trainNumber.trim(),
+      fromStation: index === 0 ? leg.fromStation : (legs[index - 1]?.toStation ?? ""),
+      toStation: leg.toStation,
+      travelDate: leg.travelDate,
+      coach: leg.coach.trim() || null,
+    })),
     personFactor,
     contact: { email: email.trim() || null, telegramChatId: telegramChatId.trim() || null },
   };
 }
 
 /** The checks the browser can do before asking the server. */
-function check(request: CreateTripRequest): Errors {
+export function check(request: CreateTripRequest): Errors {
   const errors: Errors = {};
+  const seen = new Set<string>();
   request.legs.forEach((leg, index) => {
-    const which = index === 0 ? "first" : "second";
+    const which = ORDINAL[index] ?? "next";
     const field = (name: string) => `legs[${index}].${name}`;
-    if (!TRAIN_NUMBER.test(leg.trainNumber.trim())) {
+    if (!TRAIN_NUMBER.test(leg.trainNumber)) {
       errors[field("trainNumber")] = `Enter the ${which} train's number`;
     }
-    if (index === 0 && !STATION_CODE.test(leg.fromStation)) {
-      errors[field("fromStation")] = "Enter a station code, such as NDLS";
+    if (index === 0) {
+      if (!STATION_CODE.test(leg.fromStation)) {
+        errors[field("fromStation")] =
+          "Type the station you start from, then pick it from the list";
+      } else {
+        seen.add(leg.fromStation);
+      }
     }
-    if (!STATION_CODE.test(leg.toStation)) errors[field("toStation")] = "Enter a station code";
+    if (!STATION_CODE.test(leg.toStation)) {
+      errors[field("toStation")] =
+        index === request.legs.length - 1
+          ? "Type your destination, then pick it from the list"
+          : "Type where you change trains, then pick it from the list";
+    } else if (leg.toStation === leg.fromStation) {
+      errors[field("toStation")] = "A train must end somewhere other than where it starts";
+    } else if (seen.has(leg.toStation)) {
+      // The journey must not pass the same station twice.
+      errors[field("toStation")] = `Your journey already passes ${leg.toStation}`;
+    } else {
+      seen.add(leg.toStation);
+    }
     if (!leg.travelDate) errors[field("travelDate")] = "Choose the date you board";
   });
-  if (request.legs[0].fromStation && request.legs[0].fromStation === request.changeStation) {
-    errors["legs[0].toStation"] = "Where you change must differ from where you start";
+  const { email, telegramChatId } = request.contact;
+  if (!email && !telegramChatId) {
+    errors["contact.email"] = "Give an email, a Telegram chat ID, or both, so we can warn you";
   }
-  if (request.legs[1].toStation && request.legs[1].toStation === request.changeStation) {
-    errors["legs[1].toStation"] = "Your destination must differ from where you change";
-  }
-  if (!request.contact.email || !EMAIL_SHAPE.test(request.contact.email)) {
-    errors["contact.email"] = "Enter your email address for connection alerts";
-  }
-  if (request.contact.telegramChatId && !TELEGRAM_CHAT_ID.test(request.contact.telegramChatId)) {
+  if (email && !EMAIL_SHAPE.test(email)) errors["contact.email"] = "Check the email address";
+  if (telegramChatId && !TELEGRAM_CHAT_ID.test(telegramChatId)) {
     errors["contact.telegramChatId"] = "A Telegram chat ID is a number";
   }
   return errors;
 }
 
+function Field({
+  field,
+  label,
+  error,
+  hint,
+  className,
+  ...input
+}: {
+  field: string;
+  label: string;
+  error?: string;
+  hint?: string;
+  className?: string;
+} & Omit<ComponentProps<typeof Input>, "id" | "className">) {
+  const id = fieldId(field);
+  const describedBy = [error && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(" ");
+  return (
+    <div className={cn("grid min-w-0 content-start gap-1.5", className)}>
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy || undefined}
+        className="h-11 md:h-10"
+        {...input}
+      />
+      {hint && !error && (
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          {hint}
+        </p>
+      )}
+      {error && (
+        <p id={`${id}-error`} className="text-xs font-medium text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function TripEntryPage() {
   const navigate = useNavigate();
-  const [legs, setLegs] = useState<[LegInput, LegInput]>([emptyLeg(), emptyLeg()]);
+  const { part } = useDaypart();
+  const [legs, setLegs] = useState<LegInput[]>(() => {
+    const today = todayInIndia();
+    return [emptyLeg(today), emptyLeg(today)];
+  });
   const [personFactor, setPersonFactor] = useState<PersonFactor>("light");
   const [email, setEmail] = useState("");
   const [telegramChatId, setTelegramChatId] = useState("");
@@ -121,19 +225,53 @@ export function TripEntryPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const updateLeg = (index: 0 | 1, field: keyof LegInput, value: string) => {
+  const clearError = (field: string) => setErrors(({ [field]: _dropped, ...rest }) => rest);
+
+  const updateLeg = (index: number, field: Exclude<keyof LegInput, "key">, raw: string) => {
+    const value =
+      field === "fromStation" || field === "toStation" || field === "coach"
+        ? raw.toUpperCase().replace(/\s+/g, "")
+        : raw;
+    setLegs((current) =>
+      current.map((leg, i) => {
+        if (i === index) return { ...leg, [field]: value };
+        // Later trains on the same date follow a date change, unless they were set on their own.
+        if (field === "travelDate" && i > index && leg.travelDate === current[index]?.travelDate) {
+          return { ...leg, travelDate: value };
+        }
+        return leg;
+      }),
+    );
+    clearError(`legs[${index}].${field}`);
+  };
+
+  const addLeg = () =>
+    setLegs((current) =>
+      current.length >= MAX_LEGS
+        ? current
+        : [...current, emptyLeg(current[current.length - 1]?.travelDate ?? todayInIndia())],
+    );
+
+  const removeLeg = (index: number) => {
     setLegs((current) => {
-      const next: [LegInput, LegInput] = [{ ...current[0] }, { ...current[1] }];
-      next[index] = { ...next[index], [field]: value };
-      return next;
+      if (current.length <= MIN_LEGS) return current;
+      const rest = current.filter((_, i) => i !== index);
+      // Without its first train, the journey starts where that train ended.
+      const [first] = rest;
+      if (index === 0 && first) rest[0] = { ...first, fromStation: current[0]?.toStation ?? "" };
+      return rest;
     });
-    setErrors(({ [`legs[${index}].${field}`]: _, ...rest }) => rest);
+    // Field names are positional, so earlier errors may now point at the wrong train.
+    setErrors({});
   };
 
   const showErrors = (found: Errors) => {
     setErrors(found);
     const first = Object.keys(found)[0];
-    if (first) document.getElementById(inputId(first))?.focus();
+    const target = first ? document.getElementById(fieldId(first)) : null;
+    // Centre it, so the sticky header never covers the field that needs fixing.
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -141,17 +279,20 @@ export function TripEntryPage() {
     setFormError(null);
     const request = buildRequest(legs, personFactor, email, telegramChatId);
     const found = check(request);
-    if (Object.keys(found).length > 0) return showErrors(found);
-
+    if (Object.keys(found).length > 0) {
+      showErrors(found);
+      return;
+    }
     setSubmitting(true);
     try {
-      const trip = await api.createTrip(request);
-      navigate(`/trips/${trip.tripId}`);
+      const { trip, ownerKey } = await api.createTrip(request);
+      // The creator's link carries the owner key; the page shows them a view-only link to share.
+      navigate(privateTripPath(trip.tripId, ownerKey));
     } catch (caught) {
       if (!(caught instanceof ApiRequestError)) {
         setFormError("Something went wrong. Try again.");
       } else if (caught.field) {
-        showErrors({ [FIELD_ALIASES[caught.field] ?? caught.field]: caught.message });
+        showErrors({ [formField(caught.field)]: caught.message });
       } else {
         setFormError(caught.message);
       }
@@ -160,204 +301,251 @@ export function TripEntryPage() {
     }
   };
 
-  const changeStation = legs[0].toStation;
+  const lastIndex = legs.length - 1;
+  const stations = [
+    legs[0]?.fromStation || "FROM",
+    ...legs.map((leg, i) => leg.toStation || (i === lastIndex ? "TO" : `CHANGE ${i + 1}`)),
+  ];
+  const changes = legs.length - 1;
 
   return (
-    <section>
-      <h1 className="mb-2 text-2xl font-bold">Your journey</h1>
-      <p className="mb-4 text-muted">
-        Enter both trains. We'll watch them through the night and tell you early if the connection
-        is at risk, with the next trains you could take instead.
-      </p>
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:py-12">
+      <header className="mb-8 max-w-2xl space-y-3">
+        <p className="text-xs font-semibold tracking-[0.2em] text-primary uppercase">
+          Check my connection
+        </p>
+        <h1 className="font-display text-4xl leading-none font-bold tracking-wide uppercase sm:text-5xl">
+          Your journey {LOOKS[part].when}
+        </h1>
+        <p className="text-base text-muted-foreground sm:text-lg">
+          Two, three or four trains. Tell us each one, and we'll watch every change for you and warn
+          you early if one is at risk.
+        </p>
+      </header>
 
-      <form className="grid gap-4" onSubmit={submit} noValidate>
-        <fieldset className={ui.group}>
-          <legend className={ui.legend}>First train</legend>
-          <Field
-            field="legs[0].trainNumber"
-            label="Train number"
-            error={errors["legs[0].trainNumber"]}
-            inputMode="numeric"
-            autoComplete="off"
-            value={legs[0].trainNumber}
-            onValue={(v) => updateLeg(0, "trainNumber", v)}
-          />
-          <div className={ui.row}>
-            <Field
-              field="legs[0].fromStation"
-              label="From (station code)"
-              error={errors["legs[0].fromStation"]}
-              placeholder="NDLS"
-              value={legs[0].fromStation}
-              onValue={(v) => updateLeg(0, "fromStation", v.toUpperCase())}
-            />
-            <Field
-              field="legs[0].toStation"
-              label="Change at (station code)"
-              error={errors["legs[0].toStation"]}
-              placeholder="CNB"
-              value={legs[0].toStation}
-              onValue={(v) => updateLeg(0, "toStation", v.toUpperCase())}
-            />
-          </div>
-          <div className={ui.row}>
-            <Field
-              field="legs[0].travelDate"
-              label="Date you board"
-              type="date"
-              error={errors["legs[0].travelDate"]}
-              value={legs[0].travelDate}
-              onValue={(v) => updateLeg(0, "travelDate", v)}
-            />
-            <Field
-              field="legs[0].coach"
-              label="Coach (optional)"
-              hint="From your ticket, such as B3"
-              error={errors["legs[0].coach"]}
-              value={legs[0].coach}
-              onValue={(v) => updateLeg(0, "coach", v.toUpperCase())}
-            />
-          </div>
-        </fieldset>
+      <form
+        noValidate
+        onSubmit={submit}
+        className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start"
+      >
+        <div className="min-w-0 space-y-8">
+          {formError && (
+            <Alert variant="destructive">
+              <TriangleAlert aria-hidden="true" />
+              <AlertTitle>We couldn't start watching this journey</AlertTitle>
+              <AlertDescription>{formError}</AlertDescription>
+            </Alert>
+          )}
 
-        <fieldset className={ui.group}>
-          <legend className={ui.legend}>Second train</legend>
-          <Field
-            field="legs[1].trainNumber"
-            label="Train number"
-            error={errors["legs[1].trainNumber"]}
-            inputMode="numeric"
-            autoComplete="off"
-            value={legs[1].trainNumber}
-            onValue={(v) => updateLeg(1, "trainNumber", v)}
-          />
-          <div className={ui.row}>
-            <p className="self-end py-2 text-muted">
-              From <strong>{changeStation || "your change station"}</strong>
-            </p>
-            <Field
-              field="legs[1].toStation"
-              label="To (station code)"
-              error={errors["legs[1].toStation"]}
-              placeholder="GKP"
-              value={legs[1].toStation}
-              onValue={(v) => updateLeg(1, "toStation", v.toUpperCase())}
-            />
-          </div>
-          <div className={ui.row}>
-            <Field
-              field="legs[1].travelDate"
-              label="Date it leaves"
-              type="date"
-              hint={
-                legs[1].travelDate ? undefined : "Same day as the first train unless you change it"
-              }
-              error={errors["legs[1].travelDate"]}
-              value={legs[1].travelDate || legs[0].travelDate}
-              onValue={(v) => updateLeg(1, "travelDate", v)}
-            />
-            <Field
-              field="legs[1].coach"
-              label="Coach (optional)"
-              error={errors["legs[1].coach"]}
-              value={legs[1].coach}
-              onValue={(v) => updateLeg(1, "coach", v.toUpperCase())}
-            />
-          </div>
-        </fieldset>
+          <fieldset className="min-w-0 space-y-3">
+            <legend className="mb-3 text-lg font-semibold">Your trains</legend>
+            {legs.map((leg, index) => {
+              const field = (name: Exclude<keyof LegInput, "key">) => `legs[${index}].${name}`;
+              const from = index === 0 ? leg.fromStation : legs[index - 1]?.toStation;
+              const isLast = index === lastIndex;
+              return (
+                <div key={leg.key} className="space-y-3">
+                  <Card className="gap-4 p-4 sm:p-5">
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 className="flex flex-wrap items-center gap-2 font-semibold">
+                        <span className="grid size-8 place-items-center rounded-full bg-primary/15 text-primary">
+                          <TrainFront aria-hidden="true" className="size-4" />
+                        </span>
+                        Train {index + 1}
+                        {index > 0 && from && (
+                          <span
+                            className={cn(
+                              "text-sm font-normal text-muted-foreground",
+                              !stationName(from) && "font-mono",
+                            )}
+                          >
+                            from {stationName(from) ?? from}
+                          </span>
+                        )}
+                      </h2>
+                      {legs.length > MIN_LEGS && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => removeLeg(index)}
+                          aria-label={`Remove train ${index + 1}`}
+                        >
+                          <X />
+                        </Button>
+                      )}
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field
+                        field={field("trainNumber")}
+                        label="Train number"
+                        placeholder="12560"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={leg.trainNumber}
+                        error={errors[field("trainNumber")]}
+                        onChange={(e) => updateLeg(index, "trainNumber", e.target.value)}
+                      />
+                      <Field
+                        field={field("travelDate")}
+                        label="Date you board"
+                        type="date"
+                        value={leg.travelDate}
+                        error={errors[field("travelDate")]}
+                        onChange={(e) => updateLeg(index, "travelDate", e.target.value)}
+                      />
+                      {index === 0 && (
+                        <StationField
+                          id={fieldId(field("fromStation"))}
+                          label="From station"
+                          placeholder={`e.g. ${EXAMPLE_ROUTE[0]}`}
+                          value={leg.fromStation}
+                          error={errors[field("fromStation")]}
+                          onChange={(code) => updateLeg(index, "fromStation", code)}
+                        />
+                      )}
+                      <StationField
+                        id={fieldId(field("toStation"))}
+                        label={isLast ? "Your destination" : "Where you change trains"}
+                        placeholder={`e.g. ${EXAMPLE_ROUTE[index + 1]}`}
+                        value={leg.toStation}
+                        error={errors[field("toStation")]}
+                        onChange={(code) => updateLeg(index, "toStation", code)}
+                      />
+                      <Field
+                        field={field("coach")}
+                        label="Coach (optional)"
+                        placeholder="B3"
+                        hint="From your ticket. Helps us time the walk."
+                        autoCapitalize="characters"
+                        autoComplete="off"
+                        maxLength={6}
+                        value={leg.coach}
+                        error={errors[field("coach")]}
+                        onChange={(e) => updateLeg(index, "coach", e.target.value)}
+                      />
+                    </div>
+                  </Card>
+                  {!isLast && (
+                    <p className="flex items-center gap-2 pl-4 text-sm text-muted-foreground">
+                      <ArrowDown aria-hidden="true" className="size-4 text-primary" />
+                      Change at{" "}
+                      <span className="font-semibold text-primary">
+                        {leg.toStation ? (stationName(leg.toStation) ?? leg.toStation) : "…"}
+                      </span>
+                      {leg.toStation && stationName(leg.toStation) && (
+                        <span className="font-mono text-xs">{leg.toStation}</span>
+                      )}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+            {legs.length < MAX_LEGS ? (
+              <Button type="button" variant="outline" onClick={addLeg} className="w-full sm:w-auto">
+                <Plus aria-hidden="true" /> Add another train
+              </Button>
+            ) : (
+              <p className="text-sm text-muted-foreground">Up to four trains per journey.</p>
+            )}
+          </fieldset>
 
-        <fieldset className={ui.group}>
-          <legend className={ui.legend}>You</legend>
-          <label htmlFor={inputId("personFactor")} className={ui.label}>
-            How quickly can you change trains?
-            <select
-              id={inputId("personFactor")}
-              className={ui.input}
+          <fieldset className="min-w-0">
+            <legend className="mb-3 text-lg font-semibold">
+              How quickly can you change trains?
+            </legend>
+            <RadioGroup
               value={personFactor}
-              onChange={(e) => setPersonFactor(e.target.value as PersonFactor)}
+              onValueChange={(value) => setPersonFactor(value as PersonFactor)}
+              className="grid gap-3 sm:grid-cols-2"
             >
               {PERSON_FACTORS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
+                <Label
+                  key={option.value}
+                  htmlFor={`pf-${option.value}`}
+                  className="flex cursor-pointer items-center gap-3 rounded-xl border bg-card p-4 font-normal transition-colors hover:bg-accent has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/10"
+                >
+                  <RadioGroupItem id={`pf-${option.value}`} value={option.value} />
+                  <span className="text-primary [&_svg]:size-5">{option.icon}</span>
+                  <span className="grid gap-0.5">
+                    <span className="font-medium">{option.label}</span>
+                    <span className="text-xs text-muted-foreground">{option.hint}</span>
+                  </span>
+                </Label>
               ))}
-            </select>
-          </label>
-          <Field
-            field="contact.email"
-            label="Email for alerts"
-            type="email"
-            required
-            autoComplete="email"
-            hint="AWS will send a confirmation email that you must accept before alerts arrive."
-            error={errors["contact.email"]}
-            value={email}
-            onValue={setEmail}
-          />
-          <details className="rounded-lg border border-line bg-canvas p-3">
-            <summary className="cursor-pointer text-sm font-medium text-ink">
-              Also get alerts on Telegram (optional)
-            </summary>
-            <div className="mt-3 space-y-2">
-              <p className="text-xs text-muted">
-                Open the bot, press Start, and the bot replies with your chat ID.
+            </RadioGroup>
+          </fieldset>
+
+          <Card className="gap-4 p-4 sm:p-5">
+            <div>
+              <h2 className="text-lg font-semibold">Where should we warn you?</h2>
+              <p className="text-sm text-muted-foreground">
+                One or both. At most four alerts per journey, only when something changes.
               </p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field
+                field="contact.email"
+                label="Email"
+                type="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                hint="AWS sends a one-time confirmation link first."
+                value={email}
+                error={errors["contact.email"]}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  clearError("contact.email");
+                }}
+              />
               <Field
                 field="contact.telegramChatId"
                 label="Telegram chat ID"
                 inputMode="numeric"
-                error={errors["contact.telegramChatId"]}
+                placeholder="123456789"
+                hint="Press Start in the Fog Mode bot; it replies with your ID."
                 value={telegramChatId}
-                onValue={setTelegramChatId}
+                error={errors["contact.telegramChatId"]}
+                onChange={(e) => {
+                  setTelegramChatId(e.target.value);
+                  clearError("contact.telegramChatId");
+                }}
               />
             </div>
-          </details>
-        </fieldset>
+          </Card>
 
-        {formError && (
-          <p className="text-missed" role="alert">
-            {formError}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-lg bg-brand px-4 py-2 font-semibold text-white hover:bg-brand/90 disabled:cursor-progress disabled:opacity-70"
-        >
-          {submitting ? "Checking both trains…" : "Watch my connection"}
-        </button>
+          <Button
+            type="submit"
+            size="lg"
+            disabled={submitting}
+            className="h-12 w-full text-base sm:w-auto sm:px-8"
+          >
+            {submitting ? "Checking your trains…" : "Start watching my journey"}
+          </Button>
+        </div>
+
+        <aside className="order-first min-w-0 lg:sticky lg:top-[calc(var(--header-h)+1.5rem)] lg:order-none">
+          <Card>
+            <CardHeader>
+              <CardDescription className="text-xs font-semibold tracking-[0.18em] uppercase">
+                Your route
+              </CardDescription>
+              <CardTitle>
+                <RouteLine stations={stations} />
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm text-muted-foreground">
+              <p>
+                {legs.length} trains · {changes} {changes === 1 ? "change" : "changes"}
+              </p>
+              <p>
+                We follow each train's live running and simulate thousands of foggy nights to judge
+                every change.
+              </p>
+            </CardContent>
+          </Card>
+        </aside>
       </form>
-    </section>
-  );
-}
-
-interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "id" | "onChange"> {
-  field: string;
-  label: string;
-  error?: string;
-  hint?: string;
-  onValue: (value: string) => void;
-}
-
-function Field({ field, label, error, hint, onValue, ...input }: FieldProps) {
-  const id = inputId(field);
-  const note = error ?? hint;
-  return (
-    <label htmlFor={id} className={ui.label}>
-      {label}
-      <input
-        {...input}
-        id={id}
-        className={ui.input}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={note ? `${id}-note` : undefined}
-        onChange={(e) => onValue(e.target.value)}
-      />
-      {note && (
-        <span id={`${id}-note`} className={`${ui.note} ${error ? "text-missed" : "text-muted"}`}>
-          {note}
-        </span>
-      )}
-    </label>
+    </div>
   );
 }

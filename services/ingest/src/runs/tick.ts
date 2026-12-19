@@ -1,8 +1,8 @@
 /**
  * Emit a TripTick for every trip with an open risk, so verdicts keep ageing without new data.
  *
- * Only trips with at least one run still being polled are ticked: once both runs have stopped,
- * the connection is decided, and a replayed night is never ticked with the real clock.
+ * Only trips with at least one run still being polled are ticked: once every run has stopped,
+ * every connection is decided, and a replayed night is never ticked with the real clock.
  */
 import { DETAIL_TYPE } from "@fogmode/contracts";
 import { tripTick } from "../events/details";

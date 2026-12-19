@@ -2,7 +2,12 @@
  * Held-out backtest comparing the naive rule ("alert if delay > 30 min") against the Fog Mode
  * engine on N simulated trips. Uses a synthetic seed independent of any threshold examples.
  */
-import type { AlertState, TrainRunUpdated, Trip } from "@fogmode/contracts";
+import {
+  type AlertState,
+  connectionsOf,
+  type TrainRunUpdated,
+  type Trip,
+} from "@fogmode/contracts";
 import { shouldPush } from "../alerts/policy";
 import { FINAL_STATES, nextState } from "../alerts/states";
 import {
@@ -12,7 +17,7 @@ import {
 } from "../alternatives/ranking";
 import { minutesBetween, parseIso, toIstIso } from "../lib/clock";
 import { seededRandom } from "../model/random";
-import { simulateConnection } from "../model/simulate";
+import { connectionReference, simulateConnection } from "../model/simulate";
 
 export interface BacktestTick {
   nowIso: string;
@@ -138,13 +143,12 @@ export function generateBacktestTrips(
     const actualDepartureIso = isoOffsetMinutes(BASE_NIGHT_MS, actualDepartureOffset);
 
     const trip: Trip = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       tripId,
       createdAt: isoOffsetMinutes(BASE_NIGHT_MS, 0),
       expiresAt: Math.floor(BASE_NIGHT_MS / 1000) + 86_400,
       contact: { email: null, telegramChatId: null },
       personFactor,
-      changeStation: "BT_CHG",
       legs: [
         {
           trainNumber: `BT1${String(i + 1).padStart(2, "0")}`,
@@ -166,15 +170,21 @@ export function generateBacktestTrips(
       reference: {
         fetchedAt: isoOffsetMinutes(BASE_NIGHT_MS, 0),
         delayProfiles: {},
-        coachPositions: {},
-        alternatives: [
+        connections: [
           {
-            trainNumber: `BT_ALT_${i + 1}`,
-            scheduledDeparture: isoOffsetMinutes(BASE_NIGHT_MS, leg2SchedDepOffset + 75),
-            scheduledArrival: isoOffsetMinutes(BASE_NIGHT_MS, leg2SchedDepOffset + 255),
+            station: "BT_CHG",
+            arriving: null,
+            departing: null,
+            alternatives: [
+              {
+                trainNumber: `BT_ALT_${i + 1}`,
+                scheduledDeparture: isoOffsetMinutes(BASE_NIGHT_MS, leg2SchedDepOffset + 75),
+                scheduledArrival: isoOffsetMinutes(BASE_NIGHT_MS, leg2SchedDepOffset + 255),
+              },
+            ],
+            platformCount: 6,
           },
         ],
-        stationPlatformCount: 6,
       },
       verdict: null,
       alertState: null,
@@ -219,7 +229,7 @@ export function generateBacktestTrips(
 
       const nowIso = isoOffsetMinutes(BASE_NIGHT_MS, tickOffset);
       const leg1Update: TrainRunUpdated = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         runId: trip.legs[0].runId,
         trainNumber: trip.legs[0].trainNumber,
         startDate: trip.legs[0].startDate,
@@ -247,7 +257,7 @@ export function generateBacktestTrips(
       };
 
       const leg2Update: TrainRunUpdated = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         runId: trip.legs[1].runId,
         trainNumber: trip.legs[1].trainNumber,
         startDate: trip.legs[1].startDate,
@@ -316,7 +326,9 @@ export function runBacktest(trips: readonly SimulatedBacktestTrip[]): BacktestSu
       naiveMissedNoWarn += 1;
     }
 
-    // 2. Fog Mode engine
+    // 2. Fog Mode engine, on the trip's one change of trains
+    const [connection] = connectionsOf(item.trip.legs);
+    if (!connection) continue;
     let currentState: AlertState | null = null;
     let pushCount = 0;
     let prevRec: string | null = null;
@@ -326,14 +338,15 @@ export function runBacktest(trips: readonly SimulatedBacktestTrip[]): BacktestSu
       const now = parseIso(tick.nowIso);
       const sim = simulateConnection({
         trip: item.trip,
-        leg1Update: tick.leg1Update,
-        leg2Update: tick.leg2Update,
+        connection,
+        arrivingUpdate: tick.leg1Update,
+        departingUpdate: tick.leg2Update,
         now,
       });
       if (sim.kind !== "ok") continue;
 
       const ranking = rankAlternativesDetailed(
-        item.trip.reference.alternatives,
+        connectionReference(item.trip, connection).alternatives,
         sim.readyAtSamples,
       );
       const alts = toContractAlternatives(ranking.options);
@@ -343,7 +356,7 @@ export function runBacktest(trips: readonly SimulatedBacktestTrip[]): BacktestSu
             freshReport: tick.freshReport,
           });
       const decideByIso = computeDecideBy({
-        leg2ScheduledDepartureIso: tick.leg2Update.stops[0]?.scheduledDeparture ?? null,
+        onwardDepartureIso: tick.leg2Update.stops[0]?.scheduledDeparture ?? null,
         bestAlternativeDepartureIso: alts[0]?.departure ?? null,
         isFinal: FINAL_STATES.has(next),
       });
@@ -528,13 +541,12 @@ export function generateFinalBacktestTrips(
     const actualDepartureIso = isoOffsetMinutes(FINAL_NIGHT_MS, actualDepartureOffset);
 
     const trip: Trip = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       tripId,
       createdAt: isoOffsetMinutes(FINAL_NIGHT_MS, 0),
       expiresAt: Math.floor(FINAL_NIGHT_MS / 1000) + 86_400,
       contact: { email: null, telegramChatId: null },
       personFactor,
-      changeStation: "BF_CHG",
       legs: [
         {
           trainNumber: `BF1${String(i + 1).padStart(3, "0")}`,
@@ -556,15 +568,21 @@ export function generateFinalBacktestTrips(
       reference: {
         fetchedAt: isoOffsetMinutes(FINAL_NIGHT_MS, 0),
         delayProfiles: {},
-        coachPositions: {},
-        alternatives: [
+        connections: [
           {
-            trainNumber: `BF_ALT_${i + 1}`,
-            scheduledDeparture: isoOffsetMinutes(FINAL_NIGHT_MS, leg2SchedDepOffset + 80),
-            scheduledArrival: isoOffsetMinutes(FINAL_NIGHT_MS, leg2SchedDepOffset + 260),
+            station: "BF_CHG",
+            arriving: null,
+            departing: null,
+            alternatives: [
+              {
+                trainNumber: `BF_ALT_${i + 1}`,
+                scheduledDeparture: isoOffsetMinutes(FINAL_NIGHT_MS, leg2SchedDepOffset + 80),
+                scheduledArrival: isoOffsetMinutes(FINAL_NIGHT_MS, leg2SchedDepOffset + 260),
+              },
+            ],
+            platformCount: rng() < 0.5 ? 6 : null,
           },
         ],
-        stationPlatformCount: rng() < 0.5 ? 6 : null,
       },
       verdict: null,
       alertState: null,
@@ -612,7 +630,7 @@ export function generateFinalBacktestTrips(
         nowIso,
         freshReport: source === "live" || source === "phone",
         leg1Update: {
-          schemaVersion: 1,
+          schemaVersion: 2,
           runId: trip.legs[0].runId,
           trainNumber: trip.legs[0].trainNumber,
           startDate: trip.legs[0].startDate,
@@ -639,7 +657,7 @@ export function generateFinalBacktestTrips(
               : null,
         },
         leg2Update: {
-          schemaVersion: 1,
+          schemaVersion: 2,
           runId: trip.legs[1].runId,
           trainNumber: trip.legs[1].trainNumber,
           startDate: trip.legs[1].startDate,

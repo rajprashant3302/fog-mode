@@ -21,12 +21,15 @@ export const upstreamUnavailable = () =>
     "Live train data is unavailable right now. Try again in a minute.",
   );
 
-const LEG_NAMES = ["first", "second"] as const;
+const ORDINALS = ["first", "second", "third", "fourth"] as const;
+
+/** How messages name legs[index]: "first", "second", ... as the form lists the trains. */
+export const ordinal = (index: number): string => ORDINALS[index] ?? `${index + 1}th`;
 
 /** What a RailRadar failure means for one leg of a trip the passenger is entering. */
-export function legError(error: unknown, index: 0 | 1): unknown {
+export function legError(error: unknown, index: number): unknown {
   if (!(error instanceof RailRadarError)) return error;
-  const which = LEG_NAMES[index];
+  const which = ordinal(index);
   const field = `legs[${index}]`;
   switch (error.code) {
     case "TRAIN_NOT_FOUND":

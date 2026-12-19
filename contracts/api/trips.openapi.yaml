@@ -1,11 +1,14 @@
 openapi: 3.1.0
 info:
   title: Fog Mode trips API
-  version: 1.0.0
+  version: 2.0.0
   description: >-
     Served by API Gateway (HTTP API) and the ingest service's trips Lambda. Owner: Mrinal.
-    The web app's trip entry page calls POST /trips and the location route; the verdict page
-    polls GET /trips/{tripId}.
+    The web app's trip entry page calls GET /stations as the passenger types a station and
+    POST /trips to save the journey; the verdict page polls GET /trips/{tripId} and calls the
+    location route.
+    There are no accounts. Anyone with a trip's id can read it; changing it needs the owner key
+    that POST /trips returned, once, to whoever created it.
 servers:
   - url: https://{apiId}.execute-api.ap-south-1.amazonaws.com
     variables:
@@ -15,10 +18,12 @@ paths:
   /trips:
     post:
       operationId: createTrip
-      summary: Create a trip and start watching both legs
+      summary: Create a trip and start watching every leg
       description: >-
-        Validates both legs before saving: the train numbers exist, each leg runs on its start date,
-        and the change station is on both routes. Then fetches reference data from RailRadar.
+        Validates every leg before saving: two to four trains, each starting where the one before
+        it ends, every train number exists and runs on its start date, each train stops at both of
+        its stations in order, and each onward train leaves after the one before it arrives. Then
+        fetches reference data from RailRadar for every change of trains.
       requestBody:
         required: true
         content:
@@ -27,16 +32,51 @@ paths:
               $ref: "#/components/schemas/CreateTripRequest"
       responses:
         "201":
-          description: Trip created
+          description: >-
+            Trip created. The body carries the owner key: this is the only time it is sent.
           content:
             application/json:
               schema:
-                $ref: "../data/trip.schema.json"
+                $ref: "#/components/schemas/CreatedTrip"
         "400":
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
         "503":
+          $ref: "#/components/responses/Error"
+  /stations:
+    get:
+      operationId: searchStations
+      summary: Suggest stations for what the passenger has typed
+      description: >-
+        Matches station codes and names (code first, then name, then any word of the name),
+        major stations ranked higher. The list is RailRadar's, cached by the trips Lambda and
+        refreshed weekly; it is never served whole. Answers may be cached for an hour.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: What the passenger typed, such as "kanpur", "CNB" or "kan cen".
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 50
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 8
+      responses:
+        "200":
+          description: Best matches first; empty when nothing matches.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StationSearchResponse"
+        "400":
           $ref: "#/components/responses/Error"
   /trips/{tripId}:
     parameters:
@@ -56,9 +96,15 @@ paths:
     delete:
       operationId: deleteTrip
       summary: Stop watching a trip
+      security:
+        - ownerKey: []
       responses:
         "204":
           description: Deleted
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
   /trips/{tripId}/location:
@@ -68,8 +114,11 @@ paths:
       operationId: postLocation
       summary: Send a location fix from the passenger's phone
       description: >-
-        Ingest snaps the fix to leg 1's route and emits TrainRunUpdated with source "phone".
+        Ingest snaps the fix to the route of the train the passenger is on now (the first leg whose
+        change is not yet made) and emits TrainRunUpdated with source "phone".
         Only the snapped position is stored, never the raw coordinates.
+      security:
+        - ownerKey: []
       requestBody:
         required: true
         content:
@@ -85,6 +134,10 @@ paths:
                 $ref: "#/components/schemas/LocationAccepted"
         "400":
           $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
         "422":
@@ -92,6 +145,14 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 components:
+  securitySchemes:
+    ownerKey:
+      type: http
+      scheme: bearer
+      description: >-
+        The owner key from POST /trips, as "Authorization: Bearer <ownerKey>". Without it the
+        API answers 401 OWNER_KEY_REQUIRED; with another trip's key or a wrong one, 403
+        NOT_TRIP_OWNER. A missing trip answers 404 either way.
   parameters:
     TripId:
       name: tripId
@@ -107,15 +168,29 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    CreatedTrip:
+      type: object
+      additionalProperties: false
+      required: [trip, ownerKey]
+      properties:
+        trip:
+          $ref: "../data/trip.schema.json"
+        ownerKey:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
+          description: >-
+            32 random bytes in base64url. Keep it: deleting the trip or sending a location needs
+            it, and it is never sent again. Ingest stores only its SHA-256.
     CreateTripRequest:
       type: object
       additionalProperties: false
-      required: [legs, changeStation, personFactor, contact]
+      required: [legs, personFactor, contact]
       properties:
         legs:
           type: array
           minItems: 2
-          maxItems: 2
+          maxItems: 4
+          description: The trains in travel order. legs[i].toStation must equal legs[i + 1].fromStation.
           items:
             type: object
             additionalProperties: false
@@ -133,8 +208,6 @@ components:
                 description: The date the passenger boards. Ingest works out the train's start date.
               coach:
                 type: [string, "null"]
-        changeStation:
-          type: string
         personFactor:
           enum: [light, luggage, elderly, wheelchair]
         contact:
@@ -180,6 +253,27 @@ components:
               type: integer
         delayMinutes:
           type: [integer, "null"]
+    StationSearchResponse:
+      type: object
+      required: [stations]
+      properties:
+        stations:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [code, name]
+            properties:
+              code:
+                type: string
+                pattern: "^[A-Z0-9]{1,10}$"
+              name:
+                type: string
+              closeMatch:
+                type: boolean
+                description: >-
+                  Present when the name is a typo or two from what was typed rather than a match
+                  for it. Close matches come after the exact ones.
     Error:
       type: object
       required: [error]
@@ -197,6 +291,8 @@ components:
                 - STATION_NOT_ON_ROUTE
                 - CONNECTION_IMPOSSIBLE
                 - TRIP_NOT_FOUND
+                - OWNER_KEY_REQUIRED
+                - NOT_TRIP_OWNER
                 - NOT_ON_ROUTE
                 - UPSTREAM_UNAVAILABLE
             message:

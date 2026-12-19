@@ -17,6 +17,9 @@ describe("connectionRiskChanged", () => {
     const detail = connectionRiskChanged({
       tripId: "trip_1",
       now: new Date("2026-12-18T15:34:00Z"),
+      station: "CNB",
+      connectionIndex: 0,
+      connectionCount: 2,
       previousState: "WATCH",
       state: "AT_RISK",
       missProbability: 0.623_456,

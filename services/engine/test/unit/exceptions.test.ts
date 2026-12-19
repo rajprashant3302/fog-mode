@@ -3,16 +3,16 @@ import { describe, expect, it } from "vitest";
 import { parseIso } from "../../src/lib/clock";
 import { evaluateExceptions } from "../../src/model/exceptions";
 import { simulateConnection } from "../../src/model/simulate";
+import { connectionRef, firstExceptionInput, firstInput } from "../support/journey";
 
 function makeTrip(): Trip {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tripId: "trip_exc_1",
     createdAt: "2026-12-18T17:30:00+05:30",
     expiresAt: 1797716700,
     contact: { email: null, telegramChatId: null },
     personFactor: "light",
-    changeStation: "CHG",
     legs: [
       {
         trainNumber: "12345",
@@ -34,15 +34,18 @@ function makeTrip(): Trip {
     reference: {
       fetchedAt: "2026-12-18T17:30:02+05:30",
       delayProfiles: {},
-      coachPositions: {},
-      alternatives: [
-        {
-          trainNumber: "54321",
-          scheduledDeparture: "2026-12-18T23:45:00+05:30",
-          scheduledArrival: "2026-12-19T03:00:00+05:30",
-        },
+      connections: [
+        connectionRef("CHG", {
+          alternatives: [
+            {
+              trainNumber: "54321",
+              scheduledDeparture: "2026-12-18T23:45:00+05:30",
+              scheduledArrival: "2026-12-19T03:00:00+05:30",
+            },
+          ],
+          platformCount: 6,
+        }),
       ],
-      stationPlatformCount: 6,
     },
     verdict: null,
     alertState: null,
@@ -52,7 +55,7 @@ function makeTrip(): Trip {
 
 function makeLeg1(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: "12345#2026-12-18",
     trainNumber: "12345",
     startDate: "2026-12-18",
@@ -80,7 +83,7 @@ function makeLeg1(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
 
 function makeLeg2(overrides: Partial<TrainRunUpdated> = {}): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: "67890#2026-12-18",
     trainNumber: "67890",
     startDate: "2026-12-18",
@@ -112,7 +115,9 @@ describe("exception rules", () => {
     const now = parseIso("2026-12-18T21:00:00+05:30");
     const leg1 = makeLeg1({ exceptions: [{ type: "cancelled" }] });
 
-    const sim = simulateConnection({ trip, leg1Update: leg1, leg2Update: makeLeg2(), now });
+    const sim = simulateConnection(
+      firstInput({ trip, leg1Update: leg1, leg2Update: makeLeg2(), now }),
+    );
     expect(sim.kind).toBe("ok");
     if (sim.kind === "ok") {
       expect(sim.missProbability).toBe(1);
@@ -140,7 +145,9 @@ describe("exception rules", () => {
       exceptions: [{ type: "diverted", details: "Diverted via ALT1" }],
     });
 
-    const sim = simulateConnection({ trip, leg1Update: leg1, leg2Update: makeLeg2(), now });
+    const sim = simulateConnection(
+      firstInput({ trip, leg1Update: leg1, leg2Update: makeLeg2(), now }),
+    );
     expect(sim.kind).toBe("ok");
     if (sim.kind === "ok") {
       expect(sim.missProbability).toBe(1);
@@ -152,21 +159,25 @@ describe("exception rules", () => {
   it("train 1 diverted with unclear impact widens uncertainty and explains in reasons instead of guessing", () => {
     const trip = makeTrip();
     const now = parseIso("2026-12-18T21:00:00+05:30");
-    const baseline = simulateConnection({
-      trip,
-      leg1Update: makeLeg1({ delayMinutes: 5 }),
-      leg2Update: makeLeg2(),
-      now,
-    });
-    const ambiguous = simulateConnection({
-      trip,
-      leg1Update: makeLeg1({
-        delayMinutes: 5,
-        exceptions: [{ type: "diverted", details: "Diverted route" }],
+    const baseline = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: makeLeg1({ delayMinutes: 5 }),
+        leg2Update: makeLeg2(),
+        now,
       }),
-      leg2Update: makeLeg2(),
-      now,
-    });
+    );
+    const ambiguous = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: makeLeg1({
+          delayMinutes: 5,
+          exceptions: [{ type: "diverted", details: "Diverted route" }],
+        }),
+        leg2Update: makeLeg2(),
+        now,
+      }),
+    );
 
     expect(baseline.kind).toBe("ok");
     expect(ambiguous.kind).toBe("ok");
@@ -187,7 +198,9 @@ describe("exception rules", () => {
     const now = parseIso("2026-12-18T21:00:00+05:30");
     const leg2 = makeLeg2({ exceptions: [{ type: "cancelled" }] });
 
-    const sim = simulateConnection({ trip, leg1Update: makeLeg1(), leg2Update: leg2, now });
+    const sim = simulateConnection(
+      firstInput({ trip, leg1Update: makeLeg1(), leg2Update: leg2, now }),
+    );
     expect(sim.kind).toBe("ok");
     if (sim.kind === "ok") {
       expect(sim.missProbability).toBe(1);
@@ -202,18 +215,22 @@ describe("exception rules", () => {
     // Train 1 is 60 min late (arrives ~23:00). Normally Train 2 (scheduled 22:40) delay is capped at 30 min.
     // When Train 2 is officially rescheduled to 00:15, passenger has much higher chance than under the cap.
     const leg1 = makeLeg1({ delayMinutes: 60 });
-    const simWithoutReschedule = simulateConnection({
-      trip,
-      leg1Update: leg1,
-      leg2Update: makeLeg2({ delayMinutes: 95 }),
-      now,
-    });
+    const simWithoutReschedule = simulateConnection(
+      firstInput({
+        trip,
+        leg1Update: leg1,
+        leg2Update: makeLeg2({ delayMinutes: 95 }),
+        now,
+      }),
+    );
     const leg2Rescheduled = makeLeg2({
       delayMinutes: 95,
       exceptions: [{ type: "rescheduled", details: "Rescheduled to 2026-12-19T00:15:00+05:30" }],
     });
 
-    const sim = simulateConnection({ trip, leg1Update: leg1, leg2Update: leg2Rescheduled, now });
+    const sim = simulateConnection(
+      firstInput({ trip, leg1Update: leg1, leg2Update: leg2Rescheduled, now }),
+    );
     expect(simWithoutReschedule.kind).toBe("ok");
     expect(sim.kind).toBe("ok");
     if (simWithoutReschedule.kind === "ok" && sim.kind === "ok") {
@@ -230,7 +247,9 @@ describe("exception rules", () => {
       exceptions: [{ type: "partially_cancelled", stationCode: "CHG" }],
     });
 
-    const sim = simulateConnection({ trip, leg1Update: leg1, leg2Update: makeLeg2(), now });
+    const sim = simulateConnection(
+      firstInput({ trip, leg1Update: leg1, leg2Update: makeLeg2(), now }),
+    );
     expect(sim.kind).toBe("ok");
     if (sim.kind === "ok") {
       expect(sim.missProbability).toBe(1);
@@ -247,8 +266,12 @@ describe("exception rules", () => {
       exceptions: [{ type: "partially_cancelled", stationCode: "FAR_END" }],
     });
 
-    const sim = simulateConnection({ trip, leg1Update: leg1, leg2Update: makeLeg2(), now });
-    const exc = evaluateExceptions({ trip, leg1Update: leg1, leg2Update: makeLeg2() });
+    const sim = simulateConnection(
+      firstInput({ trip, leg1Update: leg1, leg2Update: makeLeg2(), now }),
+    );
+    const exc = evaluateExceptions(
+      firstExceptionInput({ trip, leg1Update: leg1, leg2Update: makeLeg2() }),
+    );
 
     expect(exc.overrideState).toBeNull();
     expect(sim.kind).toBe("ok");

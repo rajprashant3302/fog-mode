@@ -8,6 +8,8 @@
  *   - While AT_RISK or LIKELY_MISSED, push when the recommended next train
  *     (alternatives[0].trainNumber) changes. In calmer states the plan B doesn't matter yet, and
  *     a push there would only use up the budget before it counts.
+ *   - While AT_RISK or LIKELY_MISSED, push when the risk moves to another change of trains
+ *     (focusChanged): the passenger has heard about one station, and now another is the problem.
  *   - WATCH alone outside the decision window never pushes: the verdict page shows it.
  *   - Never push twice for the same evaluated snapshot (alreadyEvaluatedSameMoment).
  */
@@ -21,6 +23,8 @@ export interface PushInput {
   current: AlertState;
   previousRecommendedTrain?: string | null;
   recommendedTrain?: string | null;
+  /** The trip's state now describes a different connection than last time. */
+  focusChanged?: boolean;
   pushCount: number;
   now: Date;
   decideBy: Date | null;
@@ -39,15 +43,13 @@ export function shouldPush(input: PushInput): boolean {
 
   const { previous, current } = input;
   const stateChanged = previous !== current;
+  const risky = current === "AT_RISK" || current === "LIKELY_MISSED";
   const prevRec = input.previousRecommendedTrain ?? null;
   const currRec = input.recommendedTrain ?? null;
-  const recommendedChanged =
-    previous !== null &&
-    (current === "AT_RISK" || current === "LIKELY_MISSED") &&
-    prevRec !== currRec;
+  const recommendedChanged = previous !== null && risky && prevRec !== currRec;
 
   if (!stateChanged) {
-    return recommendedChanged;
+    return recommendedChanged || (risky && input.focusChanged === true);
   }
 
   if (current === "AT_RISK" || current === "LIKELY_MISSED" || current === "MISSED") {

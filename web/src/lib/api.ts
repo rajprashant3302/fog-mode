@@ -1,10 +1,12 @@
 /** Client for the trips API (contracts/api/trips.openapi.yaml). Every page calls the API through here. */
 import type {
   ApiErrorBody,
+  CreatedTrip,
   CreateTripRequest,
   LocationAccepted,
   LocationFix,
-  Trip,
+  PublicTrip,
+  StationSearchResponse,
 } from "@fogmode/contracts";
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
@@ -27,9 +29,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     response = await fetch(`${BASE_URL}${path}`, {
       ...init,
-      headers: { "content-type": "application/json", ...init.headers },
+      // Only requests with a body say so: a GET without it needs no CORS preflight.
+      headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers },
     });
-  } catch {
+  } catch (error) {
+    // A request the caller cancelled is not a network failure: let it surface as an AbortError.
+    if (init.signal?.aborted) throw error;
     throw new ApiRequestError(0, "NETWORK_ERROR", "Can't reach Fog Mode. Check your connection.");
   }
   if (response.status === 204) return undefined as T;
@@ -49,14 +54,27 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 const tripPath = (tripId: string) => `/trips/${encodeURIComponent(tripId)}`;
 
+/** Changing a trip needs the owner key POST /trips returned (lib/owner-key.ts). */
+const asOwner = (ownerKey: string) => ({ authorization: `Bearer ${ownerKey}` });
+
 export const api = {
+  /** The new trip and its owner key, which the API never sends again. */
   createTrip: (trip: CreateTripRequest) =>
-    request<Trip>("/trips", { method: "POST", body: JSON.stringify(trip) }),
-  getTrip: (tripId: string) => request<Trip>(tripPath(tripId)),
-  deleteTrip: (tripId: string) => request<void>(tripPath(tripId), { method: "DELETE" }),
-  postLocation: (tripId: string, fix: LocationFix) =>
+    request<CreatedTrip>("/trips", { method: "POST", body: JSON.stringify(trip) }),
+  getTrip: (tripId: string, signal?: AbortSignal) =>
+    request<PublicTrip>(tripPath(tripId), { signal }),
+  deleteTrip: (tripId: string, ownerKey: string) =>
+    request<void>(tripPath(tripId), { method: "DELETE", headers: asOwner(ownerKey) }),
+  /** Stations matching what the passenger typed, best first (at most `limit`). */
+  searchStations: (query: string, signal?: AbortSignal, limit = 8) =>
+    request<StationSearchResponse>(
+      `/stations?${new URLSearchParams({ q: query, limit: String(limit) })}`,
+      { signal },
+    ),
+  postLocation: (tripId: string, ownerKey: string, fix: LocationFix) =>
     request<LocationAccepted>(`${tripPath(tripId)}/location`, {
       method: "POST",
       body: JSON.stringify(fix),
+      headers: asOwner(ownerKey),
     }),
 };

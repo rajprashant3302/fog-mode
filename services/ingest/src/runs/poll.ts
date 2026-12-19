@@ -112,7 +112,7 @@ export async function pollDueRuns(deps: PollDeps, now: Date): Promise<PollSummar
       const event = toTrainRunUpdated(next, now);
       const plan = planNextPoll({
         now,
-        focusAt: next.focusAt,
+        focusTimes: next.focusTimes,
         delayMinutes: next.delayMinutes,
         runStatus: next.runStatus,
         rateLimited: outcome.kind === "failed" && outcome.error.code === "TOO_MANY_REQUESTS",

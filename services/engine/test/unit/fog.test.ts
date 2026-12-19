@@ -8,7 +8,7 @@ import { seededRandom } from "../../src/model/random";
 
 function makeBaseRun(runId: string, trainNumber: string, delayMinutes: number): TrainRunUpdated {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId,
     trainNumber,
     startDate: "2026-12-18",

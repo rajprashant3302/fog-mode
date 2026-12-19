@@ -136,7 +136,7 @@ export async function replay(deps: ReplayDeps, request: ReplayRequest): Promise<
     const expiresAt = stored?.expiresAt ?? Math.floor(Date.now() / 1000) + 2 * 86_400;
     const state = {
       ...newRunState(run.trainNumber, run.startDate, expiresAt),
-      focusAt: stored?.focusAt ?? null,
+      focusTimes: stored?.focusTimes ?? [],
     };
     if (!stored) await deps.runs.putState(state);
     states.set(runId, state);

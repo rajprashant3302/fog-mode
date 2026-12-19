@@ -1,4 +1,4 @@
-import type { Reference } from "@fogmode/contracts";
+import type { ConnectionReference } from "@fogmode/contracts";
 import { describe, expect, it } from "vitest";
 import {
   ALTERNATIVE_SAFETY_MARGIN_MINUTES,
@@ -23,7 +23,7 @@ describe("rankAlternatives", () => {
       "2026-12-18T22:28:00+05:30",
     ]);
 
-    const scheduled: Reference["alternatives"] = [
+    const scheduled: ConnectionReference["alternatives"] = [
       // Too early: 22:32 -> < 25% make it even with 15 min margin -> hidden
       {
         trainNumber: "10001",
@@ -62,6 +62,7 @@ describe("rankAlternatives", () => {
     expect(Object.keys(contractAlts[0] ?? {}).sort()).toEqual([
       "departure",
       "expectedArrival",
+      "keepsNextConnection",
       "makeProbability",
       "trainNumber",
     ]);
@@ -71,7 +72,7 @@ describe("rankAlternatives", () => {
   it("never marks an option SAFE when spare time is below the safety margin", () => {
     // Ready consistently at 22:30.
     const ready = readySamplesAt(Array.from({ length: 20 }, () => "2026-12-18T22:30:00+05:30"));
-    const scheduled: Reference["alternatives"] = [
+    const scheduled: ConnectionReference["alternatives"] = [
       // 22:40 is 10 min after 22:30 (< 15 min margin) -> 0% make it with safety margin -> hidden
       {
         trainNumber: "20001",
@@ -93,7 +94,7 @@ describe("rankAlternatives", () => {
       "2026-12-18T22:45:00+05:30",
       "2026-12-18T22:50:00+05:30",
     ]);
-    const scheduled: Reference["alternatives"] = [
+    const scheduled: ConnectionReference["alternatives"] = [
       // Only 50% make it with 15 min margin -> RISKY, no SAFE service exists.
       {
         trainNumber: "30001",
@@ -111,7 +112,7 @@ describe("rankAlternatives", () => {
 
   it("computes decideBy ahead of leg 2 departure and returns null for final states", () => {
     const decide = computeDecideBy({
-      leg2ScheduledDepartureIso: "2026-12-18T22:20:00+05:30",
+      onwardDepartureIso: "2026-12-18T22:20:00+05:30",
       bestAlternativeDepartureIso: "2026-12-18T23:40:00+05:30",
       isFinal: false,
     });
@@ -119,7 +120,7 @@ describe("rankAlternatives", () => {
 
     expect(
       computeDecideBy({
-        leg2ScheduledDepartureIso: "2026-12-18T22:20:00+05:30",
+        onwardDepartureIso: "2026-12-18T22:20:00+05:30",
         bestAlternativeDepartureIso: null,
         isFinal: true,
       }),

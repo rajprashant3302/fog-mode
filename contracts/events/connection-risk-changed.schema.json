@@ -2,13 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fogmode.dev/contracts/events/connection-risk-changed.schema.json",
   "title": "ConnectionRiskChanged",
-  "description": "The detail of a ConnectionRiskChanged event (source fogmode.engine). The engine emits one whenever a trip's alert state or recommended next train changes, whether or not a push is sent.",
+  "description": "The detail of a ConnectionRiskChanged event (source fogmode.engine). The engine emits one whenever a trip's alert state, the connection it is about, or the recommended next train changes, whether or not a push is sent.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schemaVersion",
     "tripId",
     "now",
+    "station",
+    "connectionIndex",
+    "connectionCount",
     "previousState",
     "state",
     "missProbability",
@@ -18,9 +21,24 @@
     "push"
   ],
   "properties": {
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "const": 2 },
     "tripId": { "type": "string", "minLength": 1 },
     "now": { "type": "string", "format": "date-time" },
+    "station": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The change station this event is about (the trip's focus connection)."
+    },
+    "connectionIndex": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Which change of trains: 0 is the first."
+    },
+    "connectionCount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How many changes the journey has."
+    },
     "previousState": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/alertState" }] },
     "state": { "$ref": "#/$defs/alertState" },
     "previousRecommendedTrain": {
@@ -31,7 +49,12 @@
       "type": ["string", "null"],
       "description": "Current top recommended next train number (alternatives[0].trainNumber), or null if none."
     },
-    "missProbability": { "type": "number", "minimum": 0, "maximum": 1 },
+    "missProbability": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Chance of missing this connection."
+    },
     "reason": {
       "type": "string",
       "minLength": 1,
@@ -48,12 +71,22 @@
     "alternative": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["trainNumber", "departure", "makeProbability", "expectedArrival"],
+      "required": [
+        "trainNumber",
+        "departure",
+        "makeProbability",
+        "expectedArrival",
+        "keepsNextConnection"
+      ],
       "properties": {
         "trainNumber": { "type": "string" },
         "departure": { "type": "string", "format": "date-time" },
         "makeProbability": { "type": "number", "minimum": 0, "maximum": 1 },
-        "expectedArrival": { "type": ["string", "null"], "format": "date-time" }
+        "expectedArrival": { "type": ["string", "null"], "format": "date-time" },
+        "keepsNextConnection": {
+          "type": ["boolean", "null"],
+          "description": "Whether this train still reaches the next change in time for the train after it. Null for the last change, or when unknown."
+        }
       }
     }
   }

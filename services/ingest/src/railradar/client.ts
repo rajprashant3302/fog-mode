@@ -74,6 +74,14 @@ export class RailRadarClient {
     return this.get(`/trains/${enc(trainNumber)}/route`, { format: "geojson", stops: "true" });
   }
 
+  /**
+   * GET /lookup/stations/compressed: every station as "CODE|Name" lines, stations in use first
+   * (meta.activeStationCount of them). One call a week at most: the trips Lambda caches it in S3.
+   */
+  getStationList(): Promise<JsonObject> {
+    return this.get("/lookup/stations/compressed", { lang: "en" });
+  }
+
   /** GET a path and return the JSON body, or throw RailRadarError. Never logs the key. */
   async get(path: string, params: Record<string, string> = {}): Promise<JsonObject> {
     const url = new URL(`${this.baseUrl}${path}`);

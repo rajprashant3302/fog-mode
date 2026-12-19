@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fogmode.dev/contracts/data/trip.schema.json",
   "title": "Trip",
-  "description": "An item in the Trips table, and the body the trips API returns. Ingest creates the trip and owns every field except verdict, alertState and pushCount, which only the engine writes.",
+  "description": "An item in the Trips table, and the body the trips API returns. Ingest creates the trip and owns every field except verdict, alertState and pushCount, which only the engine writes. A journey has two to four trains: leg i ends where leg i+1 starts, and that station is connection i.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,19 +13,18 @@
     "contact",
     "personFactor",
     "legs",
-    "changeStation",
     "reference",
     "verdict",
     "alertState",
     "pushCount"
   ],
   "properties": {
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "const": 2 },
     "tripId": { "type": "string", "minLength": 1 },
     "createdAt": { "type": "string", "format": "date-time" },
     "expiresAt": {
       "type": "integer",
-      "description": "Epoch seconds. DynamoDB TTL removes the trip a day after the second leg arrives."
+      "description": "Epoch seconds. DynamoDB TTL removes the trip a day after the last leg arrives."
     },
     "contact": {
       "type": "object",
@@ -44,11 +43,10 @@
     "legs": {
       "type": "array",
       "minItems": 2,
-      "maxItems": 2,
+      "maxItems": 4,
       "items": { "$ref": "#/$defs/leg" },
-      "description": "Leg 1 then leg 2."
+      "description": "The trains in travel order. legs[i].toStation equals legs[i + 1].fromStation."
     },
-    "changeStation": { "$ref": "#/$defs/stationCode" },
     "reference": {
       "$ref": "#/$defs/reference",
       "description": "Owned by ingest. Fetched from RailRadar when the trip is created, so the engine never calls RailRadar."
@@ -58,13 +56,18 @@
       "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/verdict" }]
     },
     "alertState": {
-      "description": "Owned by the engine.",
+      "description": "Owned by the engine. The state of verdict.connections[verdict.focus]: MISSED once any connection is missed, MADE once all are made.",
       "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/alertState" }]
     },
     "pushCount": {
       "type": "integer",
       "minimum": 0,
       "description": "Owned by the engine. At most four pushes per trip."
+    },
+    "ownerKeyHash": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "Ingest only, and only in the Trips table: the SHA-256 (base64url) of the owner key POST /trips handed out. Deleting the trip or sending a location for it must present that key. The API never returns this field and the engine never reads it. Missing on trips saved before owner keys, which nobody can change."
     }
   },
   "$defs": {
@@ -88,16 +91,71 @@
         }
       }
     },
+    "coachPosition": {
+      "description": "Where a coach stops at a station. Null when RailRadar has no coach data.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["platform", "coachIndex", "totalCoaches"],
+          "properties": {
+            "platform": { "type": ["string", "null"] },
+            "coachIndex": { "type": ["integer", "null"], "minimum": 1 },
+            "totalCoaches": { "type": ["integer", "null"], "minimum": 1 }
+          }
+        }
+      ]
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["p10", "p50", "p90"],
+      "properties": {
+        "p10": { "type": "string", "format": "date-time" },
+        "p50": { "type": "string", "format": "date-time" },
+        "p90": { "type": "string", "format": "date-time" }
+      }
+    },
+    "connectionReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["station", "arriving", "departing", "alternatives", "platformCount"],
+      "properties": {
+        "station": { "$ref": "#/$defs/stationCode" },
+        "arriving": {
+          "$ref": "#/$defs/coachPosition",
+          "description": "Where the arriving train's coach (legs[i]) stops at the station."
+        },
+        "departing": {
+          "$ref": "#/$defs/coachPosition",
+          "description": "Where the onward train's coach (legs[i + 1]) stops at the station."
+        },
+        "alternatives": {
+          "type": "array",
+          "description": "Scheduled trains from the station to legs[i + 1].toStation that leave after the planned onward train: what to take if this connection is missed.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["trainNumber", "scheduledDeparture", "scheduledArrival"],
+            "properties": {
+              "trainNumber": { "type": "string" },
+              "scheduledDeparture": { "type": "string", "format": "date-time" },
+              "scheduledArrival": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        "platformCount": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Platforms at the station, for the station-size fallback of T."
+        }
+      }
+    },
     "reference": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "fetchedAt",
-        "delayProfiles",
-        "coachPositions",
-        "alternatives",
-        "stationPlatformCount"
-      ],
+      "required": ["fetchedAt", "delayProfiles", "connections"],
       "properties": {
         "fetchedAt": { "type": ["string", "null"], "format": "date-time" },
         "delayProfiles": {
@@ -117,52 +175,45 @@
             }
           }
         },
-        "coachPositions": {
-          "type": "object",
-          "description": "Where each leg's coach stops at the change station, keyed by runId. Null when RailRadar has no coach data.",
-          "additionalProperties": {
-            "oneOf": [
-              { "type": "null" },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["platform", "coachIndex", "totalCoaches"],
-                "properties": {
-                  "platform": { "type": ["string", "null"] },
-                  "coachIndex": { "type": ["integer", "null"], "minimum": 1 },
-                  "totalCoaches": { "type": ["integer", "null"], "minimum": 1 }
-                }
-              }
-            ]
-          }
-        },
-        "alternatives": {
+        "connections": {
           "type": "array",
-          "description": "Scheduled trains from the change station to the destination, for the next-train list.",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["trainNumber", "scheduledDeparture", "scheduledArrival"],
-            "properties": {
-              "trainNumber": { "type": "string" },
-              "scheduledDeparture": { "type": "string", "format": "date-time" },
-              "scheduledArrival": { "type": "string", "format": "date-time" }
-            }
-          }
-        },
-        "stationPlatformCount": {
-          "type": ["integer", "null"],
-          "minimum": 1,
-          "description": "Platforms at the change station, for the station-size fallback of T."
+          "minItems": 1,
+          "maxItems": 3,
+          "description": "One entry per change of trains, in travel order: connections[i] is at legs[i].toStation.",
+          "items": { "$ref": "#/$defs/connectionReference" }
         }
       }
     },
-    "verdict": {
+    "alternative": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "updatedAt",
+        "trainNumber",
+        "departure",
+        "makeProbability",
+        "expectedArrival",
+        "keepsNextConnection"
+      ],
+      "properties": {
+        "trainNumber": { "type": "string" },
+        "departure": { "type": "string", "format": "date-time" },
+        "makeProbability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "expectedArrival": { "type": ["string", "null"], "format": "date-time" },
+        "keepsNextConnection": {
+          "type": ["boolean", "null"],
+          "description": "Whether this train still reaches the next change in time for the train after it (scheduled times). Null for the last change, or when unknown."
+        }
+      }
+    },
+    "connectionVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "station",
+        "state",
         "missProbability",
+        "scheduledArrival",
+        "scheduledDeparture",
         "arrivalRange",
         "transferMinutes",
         "sourceLine",
@@ -171,18 +222,22 @@
         "alternatives"
       ],
       "properties": {
-        "updatedAt": { "type": "string", "format": "date-time" },
+        "station": { "$ref": "#/$defs/stationCode" },
+        "state": { "$ref": "#/$defs/alertState" },
         "missProbability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "scheduledArrival": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "When the arriving train is due at the station."
+        },
+        "scheduledDeparture": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "When the onward train is due to leave, after any official reschedule."
+        },
         "arrivalRange": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["p10", "p50", "p90"],
-          "description": "Leg 1's arrival at the change station.",
-          "properties": {
-            "p10": { "type": "string", "format": "date-time" },
-            "p50": { "type": "string", "format": "date-time" },
-            "p90": { "type": "string", "format": "date-time" }
-          }
+          "$ref": "#/$defs/range",
+          "description": "The arriving train's expected arrival at the station."
         },
         "transferMinutes": {
           "type": "object",
@@ -200,19 +255,32 @@
         },
         "reason": { "type": "string" },
         "decideBy": { "type": ["string", "null"], "format": "date-time" },
-        "alternatives": {
+        "alternatives": { "type": "array", "items": { "$ref": "#/$defs/alternative" } }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["updatedAt", "missProbability", "focus", "connections"],
+      "properties": {
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "missProbability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Chance that at least one change still ahead is missed."
+        },
+        "focus": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Index of the connection the trip's alertState describes: the worst open one, the earliest on a tie."
+        },
+        "connections": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["trainNumber", "departure", "makeProbability", "expectedArrival"],
-            "properties": {
-              "trainNumber": { "type": "string" },
-              "departure": { "type": "string", "format": "date-time" },
-              "makeProbability": { "type": "number", "minimum": 0, "maximum": 1 },
-              "expectedArrival": { "type": ["string", "null"], "format": "date-time" }
-            }
-          }
+          "minItems": 1,
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/connectionVerdict" }
         }
       }
     }

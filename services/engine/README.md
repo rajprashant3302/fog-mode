@@ -1,7 +1,8 @@
 # Engine service (`@fogmode/engine`)
 
-Owner: Prashant. Turns train updates into a verdict: the chance of missing the connection, an
-alert state that doesn't flap, the next trains, and a message only when it matters.
+Owner: Prashant. Turns train updates into a verdict for a journey of two to four trains: the
+chance of missing each change, an alert state per change that doesn't flap, the next trains (and
+whether each keeps the change after it), and a message only when it matters.
 
 ```text
 src/
@@ -9,12 +10,14 @@ src/
 │   ├── risk-engine.ts          EventBridge: TrainRunUpdated, TripTick -> verdict, alerts
 │   └── telegram-notifier.ts    SNS -> Telegram
 ├── model/
-│   ├── arrival.ts              A1: leg 1 arrival samples (staleness widens the late tail)
-│   ├── departure.ts            D2: leg 2 departure samples
-│   ├── transfer.ts             T: change time from walking distance, stairs and the person
-│   ├── fog.ts                  Shared fog factor linking both legs
-│   ├── simulate.ts             Monte Carlo: P_miss = share of samples with D2 - A1 - T < 0
+│   ├── arrival.ts              A_i: arriving train's samples (staleness widens the late tail)
+│   ├── departure.ts            D_i+1: onward train's departure samples
+│   ├── transfer.ts             T_i: change time from walking distance, stairs and the person
+│   ├── fog.ts                  Fog factor shared by every train on a sampled night
+│   ├── exceptions.ts           Cancellations, reschedules, diversions that override the odds
+│   ├── simulate.ts             Monte Carlo per change and for the whole journey
 │   └── random.ts               Seeded random numbers, so replays repeat exactly
+├── journey/evaluate.ts         Every change: resolve made/missed, simulate, focus, reasons
 ├── alerts/
 │   ├── states.ts               ON_TRACK, WATCH, AT_RISK, LIKELY_MISSED with hysteresis
 │   ├── policy.ts               When to push: fresh news, at most four, deadline-aware
