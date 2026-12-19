@@ -3,12 +3,15 @@
  * done. Each failure names the field, so the form can show the message next to it.
  */
 import {
+  type ContactLanguage,
   type CreateTripLeg,
   type CreateTripRequest,
   type LocationFix,
+  type LoginRequest,
   MAX_LEGS,
   MIN_LEGS,
   type PersonFactor,
+  type SignupRequest,
 } from "@fogmode/contracts";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { isDate, parseIso } from "../lib/clock";
@@ -21,10 +24,10 @@ const COACH = /^[A-Z0-9]{1,6}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TELEGRAM_CHAT_ID = /^-?\d{1,20}$/;
 const INDIAN_PHONE = /^\+91[0-9]{10}$/;
+const TELEGRAM_USERNAME = /^@?[A-Za-z0-9_]{5,32}$/;
 const TRIP_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const PERSON_FACTORS: readonly PersonFactor[] = ["light", "luggage", "elderly", "wheelchair"];
-const CONTACT_LANGUAGES = ["en", "hi"] as const;
-type ContactLanguage = (typeof CONTACT_LANGUAGES)[number];
+const CONTACT_LANGUAGES: readonly ContactLanguage[] = ["en", "hi"];
 
 const invalid = (field: string, message: string) =>
   new ApiError(400, "VALIDATION_ERROR", message, field);
@@ -151,7 +154,10 @@ function checkChain(legs: readonly CreateTripLeg[]): void {
   });
 }
 
-export function parseCreateTripRequest(body: unknown): CreateTripRequest {
+export function parseCreateTripRequest(
+  body: unknown,
+  options: { authenticated?: boolean } = {},
+): CreateTripRequest {
   const request = fields(body, "body");
   if (
     !Array.isArray(request.legs) ||
@@ -169,12 +175,39 @@ export function parseCreateTripRequest(body: unknown): CreateTripRequest {
     throw invalid("personFactor", "Choose how quickly you can change trains");
   }
 
-  const contact = parseContact(request.contact);
+  const contact = parseContact(request.contact, options.authenticated === true);
 
   return { legs, personFactor, contact };
 }
 
-function parseContact(raw: unknown): CreateTripRequest["contact"] {
+function parseOptionalPhone(raw: unknown, field: string): string | null {
+  if (raw !== undefined && raw !== null && typeof raw !== "string") {
+    throw invalid(field, "Enter an Indian phone number as +91 followed by 10 digits");
+  }
+  const phone = optionalText(raw);
+  if (phone && !INDIAN_PHONE.test(phone)) {
+    throw invalid(field, "Enter an Indian phone number as +91 followed by 10 digits");
+  }
+  return phone;
+}
+
+function parseLanguage(raw: unknown, field: string): ContactLanguage {
+  if (raw === undefined || raw === null) return "en";
+  if (typeof raw !== "string" || !CONTACT_LANGUAGES.includes(raw as ContactLanguage)) {
+    throw invalid(field, "Language must be en or hi");
+  }
+  return raw as ContactLanguage;
+}
+
+function parseCallConsent(raw: unknown, field: string): boolean {
+  if (raw === undefined || raw === null) return false;
+  if (typeof raw !== "boolean") {
+    throw invalid(field, "callConsent must be true or false");
+  }
+  return raw;
+}
+
+function parseContact(raw: unknown, authenticated: boolean): CreateTripRequest["contact"] {
   const contact = raw === undefined ? {} : fields(raw, "contact");
 
   const email = optionalText(contact.email);
@@ -187,34 +220,11 @@ function parseContact(raw: unknown): CreateTripRequest["contact"] {
     throw invalid("contact.telegramChatId", "A Telegram chat ID is a number");
   }
 
-  if (contact.phone !== undefined && contact.phone !== null && typeof contact.phone !== "string") {
-    throw invalid("contact.phone", "Enter an Indian phone number as +91 followed by 10 digits");
-  }
-  const phone = optionalText(contact.phone);
-  if (phone && !INDIAN_PHONE.test(phone)) {
-    throw invalid("contact.phone", "Enter an Indian phone number as +91 followed by 10 digits");
-  }
+  const phone = parseOptionalPhone(contact.phone, "contact.phone");
+  const language = parseLanguage(contact.language, "contact.language");
+  const callConsent = parseCallConsent(contact.callConsent, "contact.callConsent");
 
-  let language: ContactLanguage = "en";
-  if (contact.language !== undefined && contact.language !== null) {
-    if (
-      typeof contact.language !== "string" ||
-      !CONTACT_LANGUAGES.includes(contact.language as ContactLanguage)
-    ) {
-      throw invalid("contact.language", "Language must be en or hi");
-    }
-    language = contact.language as ContactLanguage;
-  }
-
-  let callConsent = false;
-  if (contact.callConsent !== undefined && contact.callConsent !== null) {
-    if (typeof contact.callConsent !== "boolean") {
-      throw invalid("contact.callConsent", "callConsent must be true or false");
-    }
-    callConsent = contact.callConsent;
-  }
-
-  if (!email && !telegramChatId && !phone) {
+  if (!authenticated && !email && !telegramChatId && !phone) {
     throw invalid(
       "contact",
       "Enter at least one contact method: email, Telegram chat ID, or phone",
@@ -222,6 +232,68 @@ function parseContact(raw: unknown): CreateTripRequest["contact"] {
   }
 
   return { email, telegramChatId, language, phone, callConsent };
+}
+
+export function parseSignupRequest(body: unknown): SignupRequest {
+  const request = fields(body, "body");
+  const name = text(request.name, "name", "full name");
+  if (name.length > 100) throw invalid("name", "Keep your name under 100 characters");
+
+  const email = text(request.email, "email", "email address").toLowerCase();
+  if (email.length > 254 || !EMAIL.test(email)) {
+    throw invalid("email", "Check the email address");
+  }
+
+  if (typeof request.password !== "string" || request.password.length < 8) {
+    throw invalid("password", "Use a password of at least 8 characters");
+  }
+  if (request.password.length > 128) {
+    throw invalid("password", "Keep your password under 128 characters");
+  }
+
+  if (
+    request.telegramUsername !== undefined &&
+    request.telegramUsername !== null &&
+    typeof request.telegramUsername !== "string"
+  ) {
+    throw invalid("telegramUsername", "Telegram username must be text, such as @handle");
+  }
+  const rawTelegram = optionalText(request.telegramUsername);
+  if (rawTelegram && !TELEGRAM_USERNAME.test(rawTelegram)) {
+    throw invalid(
+      "telegramUsername",
+      "Telegram username must be 5 to 32 letters, numbers, or underscores",
+    );
+  }
+  const telegramUsername = rawTelegram
+    ? rawTelegram.startsWith("@")
+      ? rawTelegram
+      : `@${rawTelegram}`
+    : null;
+
+  const phone = parseOptionalPhone(request.phone, "phone");
+  const language = parseLanguage(request.language, "language");
+
+  return {
+    name,
+    email,
+    password: request.password,
+    telegramUsername,
+    phone,
+    language,
+  };
+}
+
+export function parseLoginRequest(body: unknown): LoginRequest {
+  const request = fields(body, "body");
+  const email = text(request.email, "email", "email address").toLowerCase();
+  if (email.length > 254 || !EMAIL.test(email)) {
+    throw invalid("email", "Check the email address");
+  }
+  if (typeof request.password !== "string" || request.password.length === 0) {
+    throw invalid("password", "Enter your password");
+  }
+  return { email, password: request.password };
 }
 
 export function parseLocationFix(body: unknown): LocationFix {

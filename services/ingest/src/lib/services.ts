@@ -9,12 +9,15 @@ import { RouteStore } from "../storage/routes";
 import { StationListStore } from "../storage/stations";
 import { TrainRunsRepository } from "../storage/train-runs";
 import { TripsRepository } from "../storage/trips";
+import { UsersRepository } from "../storage/users";
 import { getSettings } from "./config";
 import { tracer } from "./observability";
 
 export interface Services {
   trips: TripsRepository;
   runs: TrainRunsRepository;
+  users?: UsersRepository;
+  jwtSecret?: string;
   recordings: RecordingsStore;
   routes: RouteStore;
   stationLists: StationListStore;
@@ -33,6 +36,8 @@ export function getServices(): Services {
   services = {
     trips: new TripsRepository(settings.tripsTableName, db),
     runs: new TrainRunsRepository(settings.trainRunsTableName, db),
+    ...(settings.usersTableName ? { users: new UsersRepository(settings.usersTableName, db) } : {}),
+    jwtSecret: settings.jwtSecret,
     recordings: new RecordingsStore(settings.recordingsBucketName, s3),
     routes: new RouteStore(settings.recordingsBucketName, s3),
     stationLists: new StationListStore(settings.recordingsBucketName, s3),
