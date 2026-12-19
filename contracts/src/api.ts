@@ -12,6 +12,9 @@ export interface CreateTripRequest {
   contact: {
     email?: string | null;
     telegramChatId?: string | null;
+    language?: "en" | "hi" | null;
+    phone?: string | null;
+    callConsent?: boolean | null;
   };
 }
 

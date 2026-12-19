@@ -8,7 +8,11 @@ const leg = (fromStation: string, toStation: string, trainNumber = "12001") => (
   toStation,
   travelDate: "2026-12-18",
 });
-const body = (...legs: unknown[]) => ({ legs, personFactor: "light", contact: {} });
+const body = (...legs: unknown[]) => ({
+  legs,
+  personFactor: "light",
+  contact: { email: "rider@example.com" },
+});
 
 function errorOf(input: unknown) {
   try {

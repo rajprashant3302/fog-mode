@@ -32,6 +32,53 @@ describe("schemas", () => {
     const tick = { ...loadExample<object>("trip-tick.basic"), surprise: true };
     expect(contractErrors(tick, "trip-tick")).not.toEqual([]);
   });
+
+  it("validates trip.contact language, phone, and callConsent", () => {
+    const trip = loadExample<Record<string, unknown> & { contact: Record<string, unknown> }>(
+      "trip.with-verdict",
+    );
+
+    expect(
+      contractErrors(
+        {
+          ...trip,
+          contact: {
+            email: null,
+            telegramChatId: null,
+            language: "hi",
+            phone: "+919876543210",
+            callConsent: true,
+          },
+        },
+        "trip",
+      ),
+    ).toEqual([]);
+
+    // Older stored trips without the new optional contact fields remain valid.
+    expect(
+      contractErrors(
+        {
+          ...trip,
+          contact: { email: "traveller@example.com", telegramChatId: null },
+        },
+        "trip",
+      ),
+    ).toEqual([]);
+
+    expect(
+      contractErrors({ ...trip, contact: { ...trip.contact, language: "fr" } }, "trip"),
+    ).not.toEqual([]);
+
+    for (const badPhone of ["9876543210", "+12065550142", "+91987654321", "+9198765432101"]) {
+      expect(
+        contractErrors({ ...trip, contact: { ...trip.contact, phone: badPhone } }, "trip"),
+      ).not.toEqual([]);
+    }
+
+    expect(
+      contractErrors({ ...trip, contact: { ...trip.contact, callConsent: "true" } }, "trip"),
+    ).not.toEqual([]);
+  });
 });
 
 describe("trips API", () => {

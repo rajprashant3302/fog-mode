@@ -21,12 +21,20 @@ import {
 import { type ComponentProps, type FormEvent, type ReactNode, useState } from "react";
 import { useNavigate } from "react-router";
 import { StationField } from "@/components/StationField";
+import { TrainField } from "@/components/TrainField";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ApiRequestError, api } from "@/lib/api";
 import { LOOKS } from "@/lib/daypart";
 import { useDaypart } from "@/lib/daypart-context";
@@ -47,10 +55,13 @@ interface LegInput {
 }
 
 type Errors = Record<string, string>;
+type ContactLanguage = NonNullable<CreateTripRequest["contact"]["language"]>;
 
 const ORDINAL = ["first", "second", "third", "fourth"] as const;
 /** One example journey, so the placeholders read as a route: NDLS → CNB → BSB → PNBE → HWH. */
 const EXAMPLE_ROUTE = ["New Delhi", "Kanpur Central", "Varanasi", "Patna", "Howrah"] as const;
+/** Representative train numbers for placeholders along the journey. */
+const EXAMPLE_TRAINS = ["12560", "12392", "15002", "12304"] as const;
 
 const PERSON_FACTORS: { value: PersonFactor; label: string; hint: string; icon: ReactNode }[] = [
   {
@@ -79,10 +90,16 @@ const PERSON_FACTORS: { value: PersonFactor; label: string; hint: string; icon: 
   },
 ];
 
+const LANGUAGES: { value: ContactLanguage; label: string }[] = [
+  { value: "en", label: "English" },
+  { value: "hi", label: "Hindi" },
+];
+
 const STATION_CODE = /^[A-Z0-9]{1,10}$/;
 const TRAIN_NUMBER = /^[0-9A-Za-z _/-]{1,20}$/;
 const TELEGRAM_CHAT_ID = /^-?\d+$/;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const INDIAN_PHONE = /^\+91[0-9]{10}$/;
 
 /** Today in India, as YYYY-MM-DD, whatever the device's zone. */
 function todayInIndia(): string {
@@ -113,17 +130,28 @@ export function buildRequest(
   personFactor: PersonFactor,
   email: string,
   telegramChatId: string,
+  language: ContactLanguage,
+  phone: string,
+  callConsent: boolean,
 ): CreateTripRequest {
   return {
     legs: legs.map((leg, index) => ({
-      trainNumber: leg.trainNumber.trim(),
-      fromStation: index === 0 ? leg.fromStation : (legs[index - 1]?.toStation ?? ""),
-      toStation: leg.toStation,
+      trainNumber: leg.trainNumber.trim().toUpperCase(),
+      fromStation: (index === 0 ? leg.fromStation : (legs[index - 1]?.toStation ?? ""))
+        .trim()
+        .toUpperCase(),
+      toStation: leg.toStation.trim().toUpperCase(),
       travelDate: leg.travelDate,
-      coach: leg.coach.trim() || null,
+      coach: leg.coach.trim().toUpperCase() || null,
     })),
     personFactor,
-    contact: { email: email.trim() || null, telegramChatId: telegramChatId.trim() || null },
+    contact: {
+      email: email.trim() || null,
+      telegramChatId: telegramChatId.trim() || null,
+      language,
+      phone: phone.trim() || null,
+      callConsent,
+    },
   };
 }
 
@@ -160,13 +188,24 @@ export function check(request: CreateTripRequest): Errors {
     }
     if (!leg.travelDate) errors[field("travelDate")] = "Choose the date you board";
   });
-  const { email, telegramChatId } = request.contact;
-  if (!email && !telegramChatId) {
-    errors["contact.email"] = "Give an email, a Telegram chat ID, or both, so we can warn you";
+
+  const { email, telegramChatId, phone, callConsent } = request.contact;
+  if (!email && !telegramChatId && !phone) {
+    errors["contact.email"] =
+      "Enter an email, a mobile number, or a Telegram chat ID so we can warn you";
   }
-  if (email && !EMAIL_SHAPE.test(email)) errors["contact.email"] = "Check the email address";
+  if (email && !EMAIL_SHAPE.test(email)) {
+    errors["contact.email"] = "Check the email address";
+  }
   if (telegramChatId && !TELEGRAM_CHAT_ID.test(telegramChatId)) {
     errors["contact.telegramChatId"] = "A Telegram chat ID is a number";
+  }
+  if (phone && !INDIAN_PHONE.test(phone)) {
+    errors["contact.phone"] =
+      "Enter an Indian mobile number starting with +91 followed by 10 digits";
+  }
+  if (callConsent && !phone) {
+    errors["contact.phone"] = "Enter your +91 mobile number to receive automated calls";
   }
   return errors;
 }
@@ -219,13 +258,24 @@ export function TripEntryPage() {
     return [emptyLeg(today), emptyLeg(today)];
   });
   const [personFactor, setPersonFactor] = useState<PersonFactor>("light");
+  const [language, setLanguage] = useState<ContactLanguage>("en");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [callConsent, setCallConsent] = useState(false);
   const [telegramChatId, setTelegramChatId] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const clearError = (field: string) => setErrors(({ [field]: _dropped, ...rest }) => rest);
+
+  const clearErrors = (...fields: string[]) => {
+    setErrors((current) => {
+      const next = { ...current };
+      for (const field of fields) delete next[field];
+      return next;
+    });
+  };
 
   const updateLeg = (index: number, field: Exclude<keyof LegInput, "key">, raw: string) => {
     const value =
@@ -268,7 +318,8 @@ export function TripEntryPage() {
   const showErrors = (found: Errors) => {
     setErrors(found);
     const first = Object.keys(found)[0];
-    const target = first ? document.getElementById(fieldId(first)) : null;
+    const resolved = first === "contact" ? "contact.email" : first;
+    const target = resolved ? document.getElementById(fieldId(resolved)) : null;
     // Centre it, so the sticky header never covers the field that needs fixing.
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "center" });
@@ -277,7 +328,15 @@ export function TripEntryPage() {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
-    const request = buildRequest(legs, personFactor, email, telegramChatId);
+    const request = buildRequest(
+      legs,
+      personFactor,
+      email,
+      telegramChatId,
+      language,
+      phone,
+      callConsent,
+    );
     const found = check(request);
     if (Object.keys(found).length > 0) {
       showErrors(found);
@@ -376,15 +435,14 @@ export function TripEntryPage() {
                       )}
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <Field
-                        field={field("trainNumber")}
-                        label="Train number"
-                        placeholder="12560"
-                        inputMode="numeric"
-                        autoComplete="off"
+                      <TrainField
+                        id={fieldId(field("trainNumber"))}
+                        label="Train number or name"
+                        placeholder={`e.g. ${EXAMPLE_TRAINS[index] ?? "12301"} or Rajdhani`}
+                        hint="Search by train number or name."
                         value={leg.trainNumber}
                         error={errors[field("trainNumber")]}
-                        onChange={(e) => updateLeg(index, "trainNumber", e.target.value)}
+                        onChange={(number) => updateLeg(index, "trainNumber", number)}
                       />
                       <Field
                         field={field("travelDate")}
@@ -480,13 +538,59 @@ export function TripEntryPage() {
             <div>
               <h2 className="text-lg font-semibold">Where should we warn you?</h2>
               <p className="text-sm text-muted-foreground">
-                One or both. At most four alerts per journey, only when something changes.
+                Email, mobile number, or Telegram. At most four alerts per journey, only when
+                something changes.
               </p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid min-w-0 content-start gap-1.5">
+                <Label htmlFor={fieldId("contact.language")}>Alert language</Label>
+                <Select
+                  value={language}
+                  onValueChange={(value) => {
+                    setLanguage(value as ContactLanguage);
+                    clearError("contact.language");
+                  }}
+                >
+                  <SelectTrigger
+                    id={fieldId("contact.language")}
+                    aria-invalid={errors["contact.language"] ? true : undefined}
+                    className="h-11 w-full md:h-10"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {LANGUAGES.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {errors["contact.language"] && (
+                  <p className="text-xs font-medium text-destructive">
+                    {errors["contact.language"]}
+                  </p>
+                )}
+              </div>
+              <Field
+                field="contact.phone"
+                label="Mobile number (optional)"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="+919876543210"
+                hint="Enter +91 followed by 10 digits, such as +919876543210."
+                value={phone}
+                error={errors["contact.phone"]}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  clearErrors("contact.phone", "contact.email", "contact");
+                }}
+              />
               <Field
                 field="contact.email"
-                label="Email"
+                label="Email (optional)"
                 type="email"
                 autoComplete="email"
                 placeholder="you@example.com"
@@ -495,12 +599,12 @@ export function TripEntryPage() {
                 error={errors["contact.email"]}
                 onChange={(e) => {
                   setEmail(e.target.value);
-                  clearError("contact.email");
+                  clearErrors("contact.email", "contact");
                 }}
               />
               <Field
                 field="contact.telegramChatId"
-                label="Telegram chat ID"
+                label="Telegram chat ID (optional)"
                 inputMode="numeric"
                 placeholder="123456789"
                 hint="Press Start in the Fog Mode bot; it replies with your ID."
@@ -508,10 +612,43 @@ export function TripEntryPage() {
                 error={errors["contact.telegramChatId"]}
                 onChange={(e) => {
                   setTelegramChatId(e.target.value);
-                  clearError("contact.telegramChatId");
+                  clearErrors("contact.telegramChatId", "contact.email", "contact");
                 }}
               />
             </div>
+
+            <Label
+              htmlFor={fieldId("contact.callConsent")}
+              className="flex cursor-pointer items-start gap-3 rounded-xl border bg-background/40 p-3.5 font-normal transition-colors hover:bg-accent/50"
+            >
+              <input
+                id={fieldId("contact.callConsent")}
+                type="checkbox"
+                className="mt-0.5 size-5 shrink-0 accent-primary"
+                aria-invalid={errors["contact.callConsent"] ? true : undefined}
+                aria-describedby={`${fieldId("contact.callConsent")}-hint`}
+                checked={callConsent}
+                onChange={(e) => {
+                  setCallConsent(e.target.checked);
+                  clearErrors("contact.callConsent", "contact.phone");
+                }}
+              />
+              <span className="grid gap-0.5">
+                <span className="text-sm font-medium">Call me with automated alerts</span>
+                <span
+                  id={`${fieldId("contact.callConsent")}-hint`}
+                  className={cn(
+                    "text-xs",
+                    errors["contact.callConsent"]
+                      ? "font-medium text-destructive"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {errors["contact.callConsent"] ??
+                    "Only used when your connection is at risk. Without consent, we won't call."}
+                </span>
+              </span>
+            </Label>
           </Card>
 
           <Button

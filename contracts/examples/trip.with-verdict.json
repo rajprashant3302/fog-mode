@@ -3,7 +3,13 @@
   "tripId": "trip_01JFOGMODEEXAMPLE0000000001",
   "createdAt": "2026-12-18T17:30:00+05:30",
   "expiresAt": 1797760800,
-  "contact": { "email": "traveller@example.com", "telegramChatId": null },
+  "contact": {
+    "email": "traveller@example.com",
+    "telegramChatId": null,
+    "language": "en",
+    "phone": null,
+    "callConsent": false
+  },
   "personFactor": "luggage",
   "legs": [
     {

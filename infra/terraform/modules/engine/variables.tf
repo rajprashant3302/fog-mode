@@ -54,3 +54,38 @@ variable "train_runs_table_arn" {
 variable "ops_alerts_topic_arn" {
   type = string
 }
+
+variable "voice_provider" {
+  type    = string
+  default = ""
+}
+
+variable "voice_allowed_numbers" {
+  type    = string
+  default = ""
+}
+
+variable "voice_origination_identity" {
+  type    = string
+  default = ""
+}
+
+variable "voice_configuration_set_name" {
+  type    = string
+  default = ""
+}
+
+variable "twilio_account_sid" {
+  type    = string
+  default = ""
+}
+
+variable "twilio_from_number" {
+  type    = string
+  default = ""
+}
+
+variable "twilio_twiml_url" {
+  type    = string
+  default = ""
+}

@@ -19,6 +19,8 @@ data "aws_region" "current" {}
 locals {
   telegram_parameter_name = "/${var.project}/${var.environment}/telegram-bot-token"
   telegram_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.telegram_parameter_name}"
+  twilio_parameter_name   = "/${var.project}/${var.environment}/twilio-auth-token"
+  twilio_parameter_arn    = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.twilio_parameter_name}"
 
   # Both functions read all of these at start-up (src/lib/config.ts).
   common_environment = {
@@ -30,6 +32,15 @@ locals {
     TRAIN_RUNS_TABLE_NAME        = var.train_runs_table_name
     USER_ALERTS_TOPIC_ARN        = aws_sns_topic.user_alerts.arn
     TELEGRAM_BOT_TOKEN_PARAMETER = local.telegram_parameter_name
+    VOICE_CALLS_TABLE_NAME       = aws_dynamodb_table.voice_calls.name
+    VOICE_PROVIDER               = var.voice_provider
+    VOICE_ALLOWED_NUMBERS        = var.voice_allowed_numbers
+    VOICE_ORIGINATION_IDENTITY   = var.voice_origination_identity
+    VOICE_CONFIGURATION_SET_NAME = var.voice_configuration_set_name
+    TWILIO_ACCOUNT_SID           = var.twilio_account_sid
+    TWILIO_FROM_NUMBER           = var.twilio_from_number
+    TWILIO_TWIML_URL             = var.twilio_twiml_url
+    TWILIO_AUTH_TOKEN_PARAMETER  = local.twilio_parameter_name
   }
 
   alarm_actions = [var.ops_alerts_topic_arn]
@@ -41,6 +52,44 @@ locals {
 # filters on its recipient, so a passenger receives only their own trips' alerts.
 resource "aws_sns_topic" "user_alerts" {
   name = "${var.name_prefix}-user-alerts"
+}
+
+# Audit trail and dedupe guard for outbound voice calls (at most 1 per alert, 2 per trip).
+resource "aws_dynamodb_table" "voice_calls" {
+  name         = "${var.name_prefix}-voice-calls"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "tripId"
+  range_key    = "alertKey"
+
+  attribute {
+    name = "tripId"
+    type = "S"
+  }
+
+  attribute {
+    name = "alertKey"
+    type = "S"
+  }
+
+  attribute {
+    name = "providerCallId"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "by-provider-call-id"
+    hash_key        = "providerCallId"
+    projection_type = "ALL"
+  }
+
+  ttl {
+    attribute_name = "expiresAt"
+    enabled        = true
+  }
+
+  server_side_encryption {
+    enabled = true
+  }
 }
 
 # Events and alerts that failed every retry wait here for 14 days.
@@ -125,6 +174,41 @@ data "aws_iam_policy_document" "risk_engine" {
   }
 
   statement {
+    sid       = "VoiceCallsTable"
+    actions   = [
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:Query",
+    ]
+    resources = [aws_dynamodb_table.voice_calls.arn, "${aws_dynamodb_table.voice_calls.arn}/index/*"]
+  }
+
+  statement {
+    sid       = "PlaceVoiceCalls"
+    actions   = ["sms-voice:SendVoiceMessage"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "ReadTwilioAuthToken"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.twilio_parameter_arn]
+  }
+
+  statement {
+    sid       = "DecryptTwilioAuthToken"
+    actions   = ["kms:Decrypt"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["ssm.${data.aws_region.current.region}.amazonaws.com"]
+    }
+  }
+
+  statement {
     sid       = "DeadLetters"
     actions   = ["sqs:SendMessage"]
     resources = [aws_sqs_queue.dead_letters.arn]
@@ -204,6 +288,41 @@ data "aws_iam_policy_document" "telegram_notifier" {
 
   statement {
     sid       = "DecryptThroughSsm"
+    actions   = ["kms:Decrypt"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["ssm.${data.aws_region.current.region}.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "VoiceCallsTable"
+    actions   = [
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:Query",
+    ]
+    resources = [aws_dynamodb_table.voice_calls.arn, "${aws_dynamodb_table.voice_calls.arn}/index/*"]
+  }
+
+  statement {
+    sid       = "PlaceVoiceCalls"
+    actions   = ["sms-voice:SendVoiceMessage"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "ReadTwilioAuthToken"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.twilio_parameter_arn]
+  }
+
+  statement {
+    sid       = "DecryptTwilioAuthToken"
     actions   = ["kms:Decrypt"]
     resources = ["*"]
 

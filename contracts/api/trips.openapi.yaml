@@ -213,12 +213,23 @@ components:
         contact:
           type: object
           additionalProperties: false
+          description: At least one of email, telegramChatId, or phone is required.
           properties:
             email:
               type: [string, "null"]
               format: email
             telegramChatId:
               type: [string, "null"]
+            language:
+              type: [string, "null"]
+              enum: [en, hi, null]
+              default: en
+            phone:
+              type: [string, "null"]
+              pattern: "^\\+91[0-9]{10}$"
+            callConsent:
+              type: [boolean, "null"]
+              default: false
     LocationFix:
       type: object
       additionalProperties: false

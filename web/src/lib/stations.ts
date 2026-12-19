@@ -6,6 +6,7 @@
 import type { StationSuggestion } from "@fogmode/contracts";
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { loadStations, searchStations as searchDirectoryStations } from "./railway-directory";
 
 /** Wait this long after the last keystroke before asking the API. */
 export const SEARCH_DEBOUNCE_MS = 250;
@@ -43,7 +44,17 @@ export async function searchStations(
   if (!key) return [];
   const cached = answers.get(key);
   if (cached) return cached;
-  const { stations } = await api.searchStations(query, signal);
+  let stations: StationSuggestion[];
+  try {
+    ({ stations } = await api.searchStations(query, signal));
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const directory = await loadStations();
+    stations = searchDirectoryStations(directory, query, 10).map((entry) => ({
+      code: entry.code,
+      name: entry.name,
+    }));
+  }
   for (const station of stations) rememberStation(station);
   if (answers.size >= MAX_CACHED_QUERIES) {
     const oldest = answers.keys().next().value;

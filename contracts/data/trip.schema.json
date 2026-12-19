@@ -33,7 +33,22 @@
       "required": ["email", "telegramChatId"],
       "properties": {
         "email": { "type": ["string", "null"], "format": "email" },
-        "telegramChatId": { "type": ["string", "null"] }
+        "telegramChatId": { "type": ["string", "null"] },
+        "language": {
+          "enum": ["en", "hi"],
+          "default": "en",
+          "description": "Preferred alert language."
+        },
+        "phone": {
+          "type": ["string", "null"],
+          "pattern": "^\\+91[0-9]{10}$",
+          "description": "Indian mobile number in E.164 format (+91 followed by 10 digits)."
+        },
+        "callConsent": {
+          "type": "boolean",
+          "default": false,
+          "description": "True only when the passenger consented to voice calls. Phone without callConsent true means no call."
+        }
       }
     },
     "personFactor": {
