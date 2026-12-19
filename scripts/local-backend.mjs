@@ -44,6 +44,7 @@ const CREDENTIALS = { accessKeyId: "test", secretAccessKey: "test" };
 const BUS_NAME = "fogmode-dev";
 const TRIPS_TABLE = "fogmode-dev-trips";
 const RUNS_TABLE = "fogmode-dev-train-runs";
+const USERS_TABLE = "fogmode-dev-users";
 const VOICE_CALLS_TABLE = "fogmode-dev-voice-calls";
 const BUCKET = "fogmode-dev-recordings-000000000000-ap-south-1";
 const USER_ALERTS_TOPIC_ARN = "arn:aws:sns:ap-south-1:000000000000:fogmode-dev-user-alerts";
@@ -55,11 +56,13 @@ await build({
   stdin: {
     contents: `
       export { createRouter } from "./services/ingest/src/handlers/trips-api.ts";
+      export { AuthService } from "./services/ingest/src/auth/service.ts";
       export { parseCreateTripRequest } from "./services/ingest/src/trips/validation.ts";
       export { TripsService } from "./services/ingest/src/trips/service.ts";
       export { StationDirectory } from "./services/ingest/src/stations/directory.ts";
       export { TripsRepository } from "./services/ingest/src/storage/trips.ts";
       export { TrainRunsRepository } from "./services/ingest/src/storage/train-runs.ts";
+      export { UsersRepository } from "./services/ingest/src/storage/users.ts";
       export { RecordingsStore } from "./services/ingest/src/storage/recordings.ts";
       export { RouteStore } from "./services/ingest/src/storage/routes.ts";
       export { EventPublisher as IngestEventPublisher } from "./services/ingest/src/events/publisher.ts";
@@ -90,6 +93,7 @@ const mod = (await import(`${pathToFileURL(bundlePath).href}?t=${Date.now()}`)).
 function makeInMemoryInfra() {
   const tripsMap = new Map();
   const runsMap = new Map();
+  const usersMap = new Map();
   const watchesMap = new Map();
   const routesMap = new Map();
   const voiceCallsList = [];
@@ -190,10 +194,33 @@ function makeInMemoryInfra() {
     },
   };
 
+  const usersRepo = {
+    async create(user) {
+      for (const existing of usersMap.values()) {
+        if (existing.email === user.email) {
+          throw new Error(`Email ${user.email} already exists`);
+        }
+      }
+      usersMap.set(user.userId, structuredClone(user));
+    },
+    async get(userId) {
+      const user = usersMap.get(userId);
+      return user ? structuredClone(user) : undefined;
+    },
+    async getByEmail(email) {
+      const target = email.trim().toLowerCase();
+      for (const user of usersMap.values()) {
+        if (user.email === target) return structuredClone(user);
+      }
+      return undefined;
+    },
+  };
+
   return {
     tripsRepo,
     tripsStore,
     runsRepo,
+    usersRepo,
     runsReader: runsRepo,
     recordings: { async put() {} },
     routes: {
@@ -249,6 +276,7 @@ function makeInfra() {
     tripsRepo: new mod.TripsRepository(TRIPS_TABLE, db),
     tripsStore: new mod.TripsStore(TRIPS_TABLE, db),
     runsRepo: new mod.TrainRunsRepository(RUNS_TABLE, db),
+    usersRepo: new mod.UsersRepository(USERS_TABLE, db),
     runsReader: new mod.TrainRunsReader(RUNS_TABLE, db),
     recordings: new mod.RecordingsStore(BUCKET, s3),
     routes: new mod.RouteStore(BUCKET, s3),
@@ -487,12 +515,27 @@ const stationDirectory = new mod.StationDirectory({
   railRadar: railRadarFactory,
 });
 
+const authService = new mod.AuthService({
+  users: infra.usersRepo,
+  jwtSecret: process.env.JWT_SECRET ?? "fogmode-local-dev-secret",
+});
+
 const routeHandler = mod.createRouter(
   () => tripsService,
   () => stationDirectory,
+  () => authService,
 );
 
 function matchRouteKey(method, pathname) {
+  if (method === "POST" && pathname === "/auth/signup") {
+    return { routeKey: "POST /auth/signup", params: {} };
+  }
+  if (method === "POST" && pathname === "/auth/login") {
+    return { routeKey: "POST /auth/login", params: {} };
+  }
+  if (method === "GET" && pathname === "/auth/me") {
+    return { routeKey: "GET /auth/me", params: {} };
+  }
   if (method === "GET" && pathname === "/stations") {
     return { routeKey: "GET /stations", params: {} };
   }

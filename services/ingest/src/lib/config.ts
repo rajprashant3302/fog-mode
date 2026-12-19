@@ -7,6 +7,8 @@ export interface Settings {
   eventBusName: string;
   tripsTableName: string;
   trainRunsTableName: string;
+  usersTableName?: string;
+  jwtSecret?: string;
   recordingsBucketName: string;
   railRadarApiKeyParameter: string;
   railRadarBaseUrl: string;
@@ -20,6 +22,11 @@ function required(name: string): string {
   return value;
 }
 
+function optional(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  return value ? value : undefined;
+}
+
 /** Read once per Lambda container. Throws naming the first missing variable. */
 export function getSettings(): Settings {
   cached ??= {
@@ -27,6 +34,8 @@ export function getSettings(): Settings {
     eventBusName: required("EVENT_BUS_NAME"),
     tripsTableName: required("TRIPS_TABLE_NAME"),
     trainRunsTableName: required("TRAIN_RUNS_TABLE_NAME"),
+    usersTableName: optional("USERS_TABLE_NAME"),
+    jwtSecret: optional("JWT_SECRET"),
     recordingsBucketName: required("RECORDINGS_BUCKET_NAME"),
     railRadarApiKeyParameter: required("RAILRADAR_API_KEY_PARAMETER"),
     railRadarBaseUrl: process.env.RAILRADAR_BASE_URL ?? RAILRADAR_BASE_URL,

@@ -11,15 +11,18 @@ import {
   Accessibility,
   ArrowDown,
   Backpack,
+  LogIn,
   Luggage,
   PersonStanding,
+  PhoneCall,
   Plus,
   TrainFront,
   TriangleAlert,
+  UserCheck,
   X,
 } from "lucide-react";
 import { type ComponentProps, type FormEvent, type ReactNode, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { StationField } from "@/components/StationField";
 import { TrainField } from "@/components/TrainField";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -36,6 +39,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ApiRequestError, api } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { LOOKS } from "@/lib/daypart";
 import { useDaypart } from "@/lib/daypart-context";
 import { privateTripPath } from "@/lib/owner-key";
@@ -250,9 +254,11 @@ function Field({
   );
 }
 
-export function TripEntryPage() {
+export function TripEntryPage({ mode = "auto" }: { mode?: "auto" | "guest" }) {
   const navigate = useNavigate();
   const { part } = useDaypart();
+  const { user, token } = useAuth();
+  const isGuestMode = mode === "guest" || !user;
   const [legs, setLegs] = useState<LegInput[]>(() => {
     const today = todayInIndia();
     return [emptyLeg(today), emptyLeg(today)];
@@ -328,23 +334,46 @@ export function TripEntryPage() {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
-    const request = buildRequest(
-      legs,
-      personFactor,
-      email,
-      telegramChatId,
-      language,
-      phone,
-      callConsent,
-    );
+    const request = isGuestMode
+      ? buildRequest(legs, personFactor, email, telegramChatId, language, phone, callConsent)
+      : {
+          legs: legs.map((leg, index) => ({
+            trainNumber: leg.trainNumber.trim().toUpperCase(),
+            fromStation: (index === 0 ? leg.fromStation : (legs[index - 1]?.toStation ?? ""))
+              .trim()
+              .toUpperCase(),
+            toStation: leg.toStation.trim().toUpperCase(),
+            travelDate: leg.travelDate,
+            coach: leg.coach.trim().toUpperCase() || null,
+          })),
+          personFactor,
+          contact: {
+            email: user.email,
+            telegramChatId: null,
+            language: user.language,
+            phone: user.phone,
+            callConsent,
+          },
+        };
     const found = check(request);
+    if (!isGuestMode && callConsent && !user?.phone) {
+      found["contact.callConsent"] =
+        "Your account has no +91 mobile number saved for voice calls. Uncheck this or use Guest mode.";
+    }
     if (Object.keys(found).length > 0) {
       showErrors(found);
       return;
     }
     setSubmitting(true);
     try {
-      const { trip, ownerKey } = await api.createTrip(request);
+      const payload: CreateTripRequest = isGuestMode
+        ? request
+        : {
+            legs: request.legs,
+            personFactor: request.personFactor,
+            contact: { callConsent },
+          };
+      const { trip, ownerKey } = await api.createTrip(payload, isGuestMode ? null : token);
       // The creator's link carries the owner key; the page shows them a view-only link to share.
       navigate(privateTripPath(trip.tripId, ownerKey));
     } catch (caught) {
@@ -371,7 +400,7 @@ export function TripEntryPage() {
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:py-12">
       <header className="mb-8 max-w-2xl space-y-3">
         <p className="text-xs font-semibold tracking-[0.2em] text-primary uppercase">
-          Check my connection
+          {isGuestMode ? "Check my connection · Guest mode" : "Check my connection"}
         </p>
         <h1 className="font-display text-4xl leading-none font-bold tracking-wide uppercase sm:text-5xl">
           Your journey {LOOKS[part].when}
@@ -380,6 +409,34 @@ export function TripEntryPage() {
           Two, three or four trains. Tell us each one, and we'll watch every change for you and warn
           you early if one is at risk.
         </p>
+        <div className="flex flex-wrap items-center gap-3 pt-1 text-sm text-muted-foreground">
+          {!isGuestMode && user ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                <UserCheck aria-hidden="true" className="size-4 text-primary" />
+                Signed in as {user.name}
+              </span>
+              <Link to="/guest" className="underline underline-offset-4 hover:text-primary">
+                Use Guest mode on separate page
+              </Link>
+            </>
+          ) : (
+            <>
+              <span>
+                {mode === "guest"
+                  ? "Separate Guest mode page — no login required."
+                  : "Starting in Guest mode — no account needed."}
+              </span>
+              <Link
+                to="/auth"
+                className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-4"
+              >
+                <LogIn aria-hidden="true" className="size-3.5" />
+                {user ? "Use signed-in profile" : "Log in / Sign up"}
+              </Link>
+            </>
+          )}
+        </div>
       </header>
 
       <form
@@ -534,122 +591,180 @@ export function TripEntryPage() {
             </RadioGroup>
           </fieldset>
 
-          <Card className="gap-4 p-4 sm:p-5">
-            <div>
-              <h2 className="text-lg font-semibold">Where should we warn you?</h2>
-              <p className="text-sm text-muted-foreground">
-                Email, mobile number, or Telegram. At most four alerts per journey, only when
-                something changes.
-              </p>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="grid min-w-0 content-start gap-1.5">
-                <Label htmlFor={fieldId("contact.language")}>Alert language</Label>
-                <Select
-                  value={language}
-                  onValueChange={(value) => {
-                    setLanguage(value as ContactLanguage);
-                    clearError("contact.language");
-                  }}
-                >
-                  <SelectTrigger
-                    id={fieldId("contact.language")}
-                    aria-invalid={errors["contact.language"] ? true : undefined}
-                    className="h-11 w-full md:h-10"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {LANGUAGES.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {errors["contact.language"] && (
-                  <p className="text-xs font-medium text-destructive">
-                    {errors["contact.language"]}
-                  </p>
-                )}
+          {!isGuestMode && user ? (
+            <Card className="gap-4 p-4 sm:p-5">
+              <div>
+                <h2 className="text-lg font-semibold">Alerts using your saved profile</h2>
+                <p className="text-sm text-muted-foreground">
+                  We'll alert {user.name} at{" "}
+                  <span className="font-medium text-foreground">{user.email}</span>
+                  {user.phone ? (
+                    <>
+                      {" "}
+                      and <span className="font-mono text-foreground">{user.phone}</span>
+                    </>
+                  ) : null}{" "}
+                  in {user.language === "hi" ? "Hindi" : "English"}.
+                  {user.telegramUsername ? ` Telegram: ${user.telegramUsername}.` : ""}
+                </p>
               </div>
-              <Field
-                field="contact.phone"
-                label="Mobile number (optional)"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder="+919876543210"
-                hint="Enter +91 followed by 10 digits, such as +919876543210."
-                value={phone}
-                error={errors["contact.phone"]}
-                onChange={(e) => {
-                  setPhone(e.target.value);
-                  clearErrors("contact.phone", "contact.email", "contact");
-                }}
-              />
-              <Field
-                field="contact.email"
-                label="Email (optional)"
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                hint="AWS sends a one-time confirmation link first."
-                value={email}
-                error={errors["contact.email"]}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  clearErrors("contact.email", "contact");
-                }}
-              />
-              <Field
-                field="contact.telegramChatId"
-                label="Telegram chat ID (optional)"
-                inputMode="numeric"
-                placeholder="123456789"
-                hint="Press Start in the Fog Mode bot; it replies with your ID."
-                value={telegramChatId}
-                error={errors["contact.telegramChatId"]}
-                onChange={(e) => {
-                  setTelegramChatId(e.target.value);
-                  clearErrors("contact.telegramChatId", "contact.email", "contact");
-                }}
-              />
-            </div>
 
-            <Label
-              htmlFor={fieldId("contact.callConsent")}
-              className="flex cursor-pointer items-start gap-3 rounded-xl border bg-background/40 p-3.5 font-normal transition-colors hover:bg-accent/50"
-            >
-              <input
-                id={fieldId("contact.callConsent")}
-                type="checkbox"
-                className="mt-0.5 size-5 shrink-0 accent-primary"
-                aria-invalid={errors["contact.callConsent"] ? true : undefined}
-                aria-describedby={`${fieldId("contact.callConsent")}-hint`}
-                checked={callConsent}
-                onChange={(e) => {
-                  setCallConsent(e.target.checked);
-                  clearErrors("contact.callConsent", "contact.phone");
-                }}
-              />
-              <span className="grid gap-0.5">
-                <span className="text-sm font-medium">Call me with automated alerts</span>
-                <span
-                  id={`${fieldId("contact.callConsent")}-hint`}
-                  className={cn(
-                    "text-xs",
-                    errors["contact.callConsent"]
-                      ? "font-medium text-destructive"
-                      : "text-muted-foreground",
-                  )}
-                >
-                  {errors["contact.callConsent"] ??
-                    "Only used when your connection is at risk. Without consent, we won't call."}
+              <Label
+                htmlFor={fieldId("contact.callConsent")}
+                className="flex cursor-pointer items-start gap-3 rounded-xl border bg-background/40 p-3.5 font-normal transition-colors hover:bg-accent/50"
+              >
+                <input
+                  id={fieldId("contact.callConsent")}
+                  type="checkbox"
+                  className="mt-0.5 size-5 shrink-0 accent-primary"
+                  aria-invalid={errors["contact.callConsent"] ? true : undefined}
+                  aria-describedby={`${fieldId("contact.callConsent")}-hint`}
+                  checked={callConsent}
+                  onChange={(e) => {
+                    setCallConsent(e.target.checked);
+                    clearErrors("contact.callConsent");
+                  }}
+                />
+                <span className="grid gap-0.5">
+                  <span className="flex items-center gap-1.5 text-sm font-medium">
+                    <PhoneCall aria-hidden="true" className="size-4 text-primary" />
+                    Receive automated phone alert when connection is in danger
+                  </span>
+                  <span
+                    id={`${fieldId("contact.callConsent")}-hint`}
+                    className={cn(
+                      "text-xs",
+                      errors["contact.callConsent"]
+                        ? "font-medium text-destructive"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {errors["contact.callConsent"] ??
+                      (user.phone
+                        ? `Calls ${user.phone} in ${user.language === "hi" ? "Hindi" : "English"} only when at risk or likely missed.`
+                        : "No +91 phone number is stored on your account.")}
+                  </span>
                 </span>
-              </span>
-            </Label>
-          </Card>
+              </Label>
+            </Card>
+          ) : (
+            <Card className="gap-4 p-4 sm:p-5">
+              <div>
+                <h2 className="text-lg font-semibold">Where should we warn you?</h2>
+                <p className="text-sm text-muted-foreground">
+                  Email, mobile number, or Telegram. At most four alerts per journey, only when
+                  something changes.
+                </p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid min-w-0 content-start gap-1.5">
+                  <Label htmlFor={fieldId("contact.language")}>Alert language</Label>
+                  <Select
+                    value={language}
+                    onValueChange={(value) => {
+                      setLanguage(value as ContactLanguage);
+                      clearError("contact.language");
+                    }}
+                  >
+                    <SelectTrigger
+                      id={fieldId("contact.language")}
+                      aria-invalid={errors["contact.language"] ? true : undefined}
+                      className="h-11 w-full md:h-10"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {LANGUAGES.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {errors["contact.language"] && (
+                    <p className="text-xs font-medium text-destructive">
+                      {errors["contact.language"]}
+                    </p>
+                  )}
+                </div>
+                <Field
+                  field="contact.phone"
+                  label="Mobile number (optional)"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="+919876543210"
+                  hint="Enter +91 followed by 10 digits, such as +919876543210."
+                  value={phone}
+                  error={errors["contact.phone"]}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    clearErrors("contact.phone", "contact.email", "contact");
+                  }}
+                />
+                <Field
+                  field="contact.email"
+                  label="Email (optional)"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  hint="AWS sends a one-time confirmation link first."
+                  value={email}
+                  error={errors["contact.email"]}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    clearErrors("contact.email", "contact");
+                  }}
+                />
+                <Field
+                  field="contact.telegramChatId"
+                  label="Telegram chat ID (optional)"
+                  inputMode="numeric"
+                  placeholder="123456789"
+                  hint="Press Start in the Fog Mode bot; it replies with your ID."
+                  value={telegramChatId}
+                  error={errors["contact.telegramChatId"]}
+                  onChange={(e) => {
+                    setTelegramChatId(e.target.value);
+                    clearErrors("contact.telegramChatId", "contact.email", "contact");
+                  }}
+                />
+              </div>
+
+              <Label
+                htmlFor={fieldId("contact.callConsent")}
+                className="flex cursor-pointer items-start gap-3 rounded-xl border bg-background/40 p-3.5 font-normal transition-colors hover:bg-accent/50"
+              >
+                <input
+                  id={fieldId("contact.callConsent")}
+                  type="checkbox"
+                  className="mt-0.5 size-5 shrink-0 accent-primary"
+                  aria-invalid={errors["contact.callConsent"] ? true : undefined}
+                  aria-describedby={`${fieldId("contact.callConsent")}-hint`}
+                  checked={callConsent}
+                  onChange={(e) => {
+                    setCallConsent(e.target.checked);
+                    clearErrors("contact.callConsent", "contact.phone");
+                  }}
+                />
+                <span className="grid gap-0.5">
+                  <span className="text-sm font-medium">Call me with automated alerts</span>
+                  <span
+                    id={`${fieldId("contact.callConsent")}-hint`}
+                    className={cn(
+                      "text-xs",
+                      errors["contact.callConsent"]
+                        ? "font-medium text-destructive"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {errors["contact.callConsent"] ??
+                      "Only used when your connection is at risk. Without consent, we won't call."}
+                  </span>
+                </span>
+              </Label>
+            </Card>
+          )}
 
           <Button
             type="submit"

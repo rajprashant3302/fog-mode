@@ -23,6 +23,8 @@ import type {
   APIGatewayProxyStructuredResultV2,
   Context,
 } from "aws-lambda";
+import { bearerTokenOf } from "../auth/jwt";
+import { AuthService } from "../auth/service";
 import { logger, metrics, tracer } from "../lib/observability";
 import { getServices } from "../lib/services";
 import { StationDirectory } from "../stations/directory";
@@ -33,6 +35,8 @@ import {
   parseCreateTripRequest,
   parseJsonBody,
   parseLocationFix,
+  parseLoginRequest,
+  parseSignupRequest,
   parseStationQuery,
   tripIdOf,
 } from "../trips/validation";
@@ -44,6 +48,7 @@ type Result = APIGatewayProxyStructuredResultV2;
 interface RouteContext {
   trips: () => TripsService;
   stations: () => StationDirectory;
+  auth: () => AuthService;
 }
 type Route = (event: APIGatewayProxyEventV2, context: RouteContext) => Promise<Result>;
 
@@ -80,10 +85,44 @@ export function publicTrip({ ownerKeyHash: _hash, ...trip }: Trip): PublicTrip {
 }
 
 const routes: Record<string, Route> = {
-  "POST /trips": async (event, { trips }) => {
-    const { trip, ownerKey } = await trips().create(parseCreateTripRequest(parseJsonBody(event)));
-    const body: CreatedTrip = { trip: publicTrip(trip), ownerKey };
-    return json(201, body);
+  "POST /auth/signup": async (event, { auth }) =>
+    json(201, await auth().signup(parseSignupRequest(parseJsonBody(event)))),
+  "POST /auth/login": async (event, { auth }) =>
+    json(200, await auth().login(parseLoginRequest(parseJsonBody(event)))),
+  "GET /auth/me": async (event, { auth }) =>
+    json(200, { user: await auth().me(bearerTokenOf(event)) }),
+  "POST /trips": async (event, { trips, auth }) => {
+    const token = bearerTokenOf(event);
+    const body = parseJsonBody(event);
+    if (token) {
+      const user = await auth().requireUser(token);
+      const parsed = parseCreateTripRequest(body, { authenticated: true });
+      const callConsent = Boolean(parsed.contact.callConsent);
+      if (callConsent && !user.phone) {
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          "Your account has no +91 mobile number saved for voice calls",
+          "contact.callConsent",
+        );
+      }
+      const { trip, ownerKey } = await trips().create({
+        legs: parsed.legs,
+        personFactor: parsed.personFactor,
+        contact: {
+          email: user.email,
+          telegramChatId: parsed.contact.telegramChatId ?? null,
+          language: user.language,
+          phone: user.phone,
+          callConsent,
+        },
+      });
+      const response: CreatedTrip = { trip: publicTrip(trip), ownerKey };
+      return json(201, response);
+    }
+    const { trip, ownerKey } = await trips().create(parseCreateTripRequest(body));
+    const response: CreatedTrip = { trip: publicTrip(trip), ownerKey };
+    return json(201, response);
   },
   "GET /trips/{tripId}": async (event, { trips }) =>
     json(200, publicTrip(await trips().get(tripIdOf(event)))),
@@ -107,8 +146,9 @@ const routes: Record<string, Route> = {
 export function createRouter(
   getTrips: () => TripsService,
   getStations: () => StationDirectory = defaultStations,
+  getAuth: () => AuthService = defaultAuth,
 ) {
-  const context: RouteContext = { trips: getTrips, stations: getStations };
+  const context: RouteContext = { trips: getTrips, stations: getStations, auth: getAuth };
   return async function route(event: APIGatewayProxyEventV2): Promise<Result> {
     const handle = routes[event.routeKey];
     if (!handle) return json(404, errorBody("ROUTE_NOT_FOUND", `No route ${event.routeKey}`));
@@ -131,11 +171,22 @@ const RESERVED_MS = 5000;
 let deadline = Number.POSITIVE_INFINITY;
 let trips: TripsService | undefined;
 let stations: StationDirectory | undefined;
+let auth: AuthService | undefined;
 
 function defaultStations(): StationDirectory {
   const { stationLists, railRadar } = getServices();
   stations ??= new StationDirectory({ store: stationLists, railRadar });
   return stations;
+}
+
+function defaultAuth(): AuthService {
+  if (auth) return auth;
+  const { users, jwtSecret } = getServices();
+  if (!users || !jwtSecret) {
+    throw new Error("Missing USERS_TABLE_NAME or JWT_SECRET configuration for auth routes");
+  }
+  auth = new AuthService({ users, jwtSecret });
+  return auth;
 }
 
 export const route = createRouter(() => {
