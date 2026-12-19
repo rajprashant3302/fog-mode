@@ -174,8 +174,8 @@ data "aws_iam_policy_document" "risk_engine" {
   }
 
   statement {
-    sid       = "VoiceCallsTable"
-    actions   = [
+    sid = "VoiceCallsTable"
+    actions = [
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:UpdateItem",
@@ -288,41 +288,6 @@ data "aws_iam_policy_document" "telegram_notifier" {
 
   statement {
     sid       = "DecryptThroughSsm"
-    actions   = ["kms:Decrypt"]
-    resources = ["*"]
-
-    condition {
-      test     = "StringEquals"
-      variable = "kms:ViaService"
-      values   = ["ssm.${data.aws_region.current.region}.amazonaws.com"]
-    }
-  }
-
-  statement {
-    sid       = "VoiceCallsTable"
-    actions   = [
-      "dynamodb:GetItem",
-      "dynamodb:PutItem",
-      "dynamodb:UpdateItem",
-      "dynamodb:Query",
-    ]
-    resources = [aws_dynamodb_table.voice_calls.arn, "${aws_dynamodb_table.voice_calls.arn}/index/*"]
-  }
-
-  statement {
-    sid       = "PlaceVoiceCalls"
-    actions   = ["sms-voice:SendVoiceMessage"]
-    resources = ["*"]
-  }
-
-  statement {
-    sid       = "ReadTwilioAuthToken"
-    actions   = ["ssm:GetParameter"]
-    resources = [local.twilio_parameter_arn]
-  }
-
-  statement {
-    sid       = "DecryptTwilioAuthToken"
     actions   = ["kms:Decrypt"]
     resources = ["*"]
 
