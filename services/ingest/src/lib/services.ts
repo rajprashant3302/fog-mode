@@ -20,6 +20,8 @@ export interface Services {
   users?: UsersRepository;
   /** Read from SSM and cached for five minutes, like the RailRadar key. */
   jwtSecret?: () => Promise<string>;
+  /** The Telegram bot token, read from SSM and cached for five minutes. */
+  telegramBotToken?: () => Promise<string>;
   recordings: RecordingsStore;
   routes: RouteStore;
   stationLists: StationListStore;
@@ -47,6 +49,9 @@ export function getServices(): Services {
     ...(settings.usersTableName ? { users: new UsersRepository(settings.usersTableName, db) } : {}),
     ...(settings.jwtSecretParameter
       ? { jwtSecret: () => readSecret(settings.jwtSecretParameter as string) }
+      : {}),
+    ...(settings.telegramBotTokenParameter
+      ? { telegramBotToken: () => readSecret(settings.telegramBotTokenParameter as string) }
       : {}),
     recordings: new RecordingsStore(settings.recordingsBucketName, s3),
     routes: new RouteStore(settings.recordingsBucketName, s3),

@@ -10,6 +10,8 @@ export interface Settings {
   usersTableName?: string;
   /** SSM SecureString holding the session-signing key; only the trips API is given it. */
   jwtSecretParameter?: string;
+  /** SSM SecureString holding the bot token; the trips API answers the bot's webhook with it. */
+  telegramBotTokenParameter?: string;
   recordingsBucketName: string;
   railRadarApiKeyParameter: string;
   railRadarBaseUrl: string;
@@ -37,6 +39,7 @@ export function getSettings(): Settings {
     trainRunsTableName: required("TRAIN_RUNS_TABLE_NAME"),
     usersTableName: optional("USERS_TABLE_NAME"),
     jwtSecretParameter: optional("JWT_SECRET_PARAMETER"),
+    telegramBotTokenParameter: optional("TELEGRAM_BOT_TOKEN_PARAMETER"),
     recordingsBucketName: required("RECORDINGS_BUCKET_NAME"),
     railRadarApiKeyParameter: required("RAILRADAR_API_KEY_PARAMETER"),
     railRadarBaseUrl: process.env.RAILRADAR_BASE_URL ?? RAILRADAR_BASE_URL,

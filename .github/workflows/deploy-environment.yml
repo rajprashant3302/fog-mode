@@ -175,6 +175,31 @@ jobs:
           retry site_sends_security_headers || { echo "::error::The site sent no Content-Security-Policy"; exit 1; }
           echo "Smoke test passed."
 
+      # Telegram sends a bot's messages to one URL only. Prod registers it, so a dev deploy never
+      # takes the bot away from prod when both use the same token. The secret is derived from the
+      # token, exactly as services/ingest/src/telegram/webhook.ts derives it.
+      - name: Point the Telegram bot at this API
+        if: inputs.environment == 'prod'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          API_URL: ${{ steps.outputs.outputs.api_url }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
+            echo "::warning::TELEGRAM_BOT_TOKEN is not set; the bot will not reply with chat IDs."
+            exit 0
+          fi
+          secret="$(printf '%s' fogmode-telegram-webhook | openssl dgst -sha256 -hmac "$TELEGRAM_BOT_TOKEN" | sed 's/^.*= //')"
+          echo "::add-mask::$secret"
+          response="$(curl -sS --max-time 20 -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
+            --data-urlencode "url=${API_URL%/}/telegram/webhook" \
+            --data-urlencode "secret_token=$secret" \
+            --data-urlencode 'allowed_updates=["message"]')" || response='{"ok":false,"description":"Telegram unreachable"}'
+          if [ "$(jq -r .ok <<< "$response")" = true ]; then
+            echo "Telegram webhook set: $(jq -r .description <<< "$response")"
+          else
+            echo "::warning::Could not set the Telegram webhook: $(jq -r .description <<< "$response")"
+          fi
+
       - name: Summary
         env:
           WEB_URL: ${{ steps.outputs.outputs.web_url }}

@@ -25,6 +25,10 @@ locals {
   jwt_parameter_name = "/${var.project}/${var.environment}/jwt-secret"
   jwt_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.jwt_parameter_name}"
 
+  # The bot token the deploy syncs. The trips API uses it to answer the bot's webhook.
+  telegram_parameter_name = "/${var.project}/${var.environment}/telegram-bot-token"
+  telegram_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.telegram_parameter_name}"
+
   common_environment = {
     STAGE                       = var.environment
     POWERTOOLS_SERVICE_NAME     = "fogmode-ingest"
@@ -261,9 +265,9 @@ data "aws_iam_policy_document" "trips_api" {
   ]
 
   statement {
-    sid       = "ReadJwtSecret"
+    sid       = "ReadJwtSecretAndBotToken"
     actions   = ["ssm:GetParameter"]
-    resources = [local.jwt_parameter_arn]
+    resources = [local.jwt_parameter_arn, local.telegram_parameter_arn]
   }
 
   statement {
@@ -328,6 +332,8 @@ module "trips_api" {
   environment = merge(local.common_environment, {
     USERS_TABLE_NAME     = aws_dynamodb_table.users.name
     JWT_SECRET_PARAMETER = local.jwt_parameter_name
+    # POST /telegram/webhook replies to whoever messages the bot with their chat ID.
+    TELEGRAM_BOT_TOKEN_PARAMETER = local.telegram_parameter_name
     # Responses carry owner keys and session tokens; X-Ray would keep them for 30 days.
     POWERTOOLS_TRACER_CAPTURE_RESPONSE = "false"
   })

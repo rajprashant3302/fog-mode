@@ -1,6 +1,7 @@
 /**
  * The trips HTTP API (contracts/api/trips.openapi.yaml), behind API Gateway HTTP API: trips, and
- * the station search the trip form uses while the passenger types.
+ * the station search the trip form uses while the passenger types. Also the Telegram bot's
+ * webhook (telegram/webhook.ts), which only Telegram calls.
  *
  * Trigger: the routes of the trips API in infra/terraform/modules/ingest/api.tf. Owner: Mrinal.
  * API Gateway already matched the route, so event.routeKey ("POST /trips") picks the function.
@@ -28,6 +29,7 @@ import { AuthService } from "../auth/service";
 import { logger, metrics, tracer } from "../lib/observability";
 import { getServices } from "../lib/services";
 import { StationDirectory } from "../stations/directory";
+import { chatIdOf, isFromTelegram, replyWithChatId, SECRET_HEADER } from "../telegram/webhook";
 import { ApiError } from "../trips/errors";
 import { ownerKeyOf } from "../trips/owner-key";
 import { TripsService } from "../trips/service";
@@ -44,11 +46,20 @@ import {
 export { ApiError };
 
 type Result = APIGatewayProxyStructuredResultV2;
+
+/** The bot, as the webhook uses it; tests pass their own. */
+export interface TelegramBot {
+  /** Null when this environment has no bot set up. */
+  token: () => Promise<string | null>;
+  replyWithChatId: (chatId: string) => Promise<void>;
+}
+
 /** What a route may use; each is built on first use, so a station search never builds TripsService. */
 interface RouteContext {
   trips: () => TripsService;
   stations: () => StationDirectory;
   auth: () => AuthService;
+  telegram: () => TelegramBot;
 }
 type Route = (event: APIGatewayProxyEventV2, context: RouteContext) => Promise<Result>;
 
@@ -144,6 +155,22 @@ const routes: Record<string, Route> = {
     const body: StationSearchResponse = { stations: await stations().search(q, limit) };
     return json(200, body, "public, max-age=3600");
   },
+  "POST /telegram/webhook": async (event, { telegram }) => {
+    const bot = telegram();
+    const token = await bot.token();
+    if (!token) return json(404, errorBody("ROUTE_NOT_FOUND", "No Telegram bot is set up"));
+    if (!isFromTelegram(event.headers?.[SECRET_HEADER], token)) {
+      return json(401, errorBody("UNAUTHORIZED", "Not from Telegram"));
+    }
+    const chatId = chatIdOf(parseJsonBody(event));
+    // Always 200 once it is Telegram: any other answer makes it send the same update again.
+    if (chatId) {
+      await bot.replyWithChatId(chatId).catch((error: unknown) => {
+        logger.warn("Could not send the chat ID", { error: String(error) });
+      });
+    }
+    return { statusCode: 200, headers: { "cache-control": "no-store" } };
+  },
 };
 
 /** The handler without middleware, with the services injected: tests pass their own. */
@@ -151,8 +178,14 @@ export function createRouter(
   getTrips: () => TripsService,
   getStations: () => StationDirectory = defaultStations,
   getAuth: () => AuthService = defaultAuth,
+  getTelegram: () => TelegramBot = defaultTelegram,
 ) {
-  const context: RouteContext = { trips: getTrips, stations: getStations, auth: getAuth };
+  const context: RouteContext = {
+    trips: getTrips,
+    stations: getStations,
+    auth: getAuth,
+    telegram: getTelegram,
+  };
   return async function route(event: APIGatewayProxyEventV2): Promise<Result> {
     const handle = routes[event.routeKey];
     if (!handle) return json(404, errorBody("ROUTE_NOT_FOUND", `No route ${event.routeKey}`));
@@ -193,6 +226,17 @@ function defaultAuth(): AuthService {
   }
   auth = new AuthService({ users, jwtSecret });
   return auth;
+}
+
+function defaultTelegram(): TelegramBot {
+  const read = getServices().telegramBotToken;
+  return {
+    token: async () => (read ? read() : null),
+    replyWithChatId: async (chatId) => {
+      if (!read) return;
+      await replyWithChatId(await read(), chatId);
+    },
+  };
 }
 
 export const route = createRouter(() => {

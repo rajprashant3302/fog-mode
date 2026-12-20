@@ -33,6 +33,8 @@ resource "aws_apigatewayv2_route" "trips" {
     "DELETE /trips/{tripId}",
     "POST /trips/{tripId}/location",
     "GET /stations",
+    # Only Telegram calls it, with the secret header set at setWebhook.
+    "POST /telegram/webhook",
   ])
 
   api_id    = aws_apigatewayv2_api.trips.id

@@ -75,6 +75,10 @@ Repository → Settings.
 **Repository secret** (optional): `OPS_ALERT_EMAIL`, the team address for alarms and the budget
 alert. AWS emails it a confirmation link after the first deploy.
 
+The prod deploy points the bot at the trips API (`POST /telegram/webhook`), so any message to the
+bot gets the sender's chat ID back. Dev never does, so it can share prod's bot token. The trip form
+links to the bot by its username, `TELEGRAM_BOT` in `web/src/pages/trip-entry/TripEntryPage.tsx`.
+
 ### 3. First deploy
 
 Push to `main`, or Actions → Deploy → Run workflow. The deploy copies the secrets into SSM

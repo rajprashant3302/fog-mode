@@ -66,6 +66,8 @@ const ORDINAL = ["first", "second", "third", "fourth"] as const;
 const EXAMPLE_ROUTE = ["New Delhi", "Kanpur Central", "Varanasi", "Patna", "Howrah"] as const;
 /** Representative train numbers for placeholders along the journey. */
 const EXAMPLE_TRAINS = ["12560", "12392", "15002", "12304"] as const;
+/** The bot that sends alerts. Any message to it gets the sender's chat ID back. */
+const TELEGRAM_BOT = "fogmode_alerts_bot";
 
 const PERSON_FACTORS: { value: PersonFactor; label: string; hint: string; icon: ReactNode }[] = [
   {
@@ -226,7 +228,7 @@ function Field({
   field: string;
   label: string;
   error?: string;
-  hint?: string;
+  hint?: ReactNode;
   className?: string;
 } & Omit<ComponentProps<typeof Input>, "id" | "className">) {
   const id = fieldId(field);
@@ -725,7 +727,20 @@ export function TripEntryPage({ mode = "auto" }: { mode?: "auto" | "guest" }) {
                   label="Telegram chat ID (optional)"
                   inputMode="numeric"
                   placeholder="123456789"
-                  hint="Press Start in the Fog Mode bot; it replies with your ID."
+                  hint={
+                    <>
+                      Message{" "}
+                      <a
+                        href={`https://t.me/${TELEGRAM_BOT}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium text-primary underline underline-offset-2"
+                      >
+                        @{TELEGRAM_BOT}
+                      </a>{" "}
+                      on Telegram; it replies with your ID.
+                    </>
+                  }
                   value={telegramChatId}
                   error={errors["contact.telegramChatId"]}
                   onChange={(e) => {
