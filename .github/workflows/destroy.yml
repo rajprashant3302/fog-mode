@@ -54,8 +54,8 @@ jobs:
       ENVIRONMENT: ${{ inputs.environment }}
       TF_VAR_ops_alert_email: ${{ secrets.OPS_ALERT_EMAIL }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -69,7 +69,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           role-session-name: destroy-${{ inputs.environment }}-${{ github.run_id }}
           role-duration-seconds: 7200
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
