@@ -2,7 +2,7 @@
 environment = "dev"
 
 # Turn on once the RailRadar key is in GitHub secrets and the first deploy has synced it to SSM.
-schedules_enabled = false
+schedules_enabled = true
 
 # Disposable: tables and recordings go away with terraform destroy.
 data_protection = false
