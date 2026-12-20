@@ -149,3 +149,16 @@ variable "twilio_from_number" {
     error_message = "twilio_from_number must be in E.164 form, such as +14155550100, or empty."
   }
 }
+
+# Twilio trial accounts refuse a call script sent inline (HTTP 400, "trial accounts have limited
+# parameter access"). With a TwiML Bin URL, Twilio fetches the script from the bin instead.
+variable "twilio_twiml_url" {
+  description = "TwiML Bin URL that reads {{text}}, {{voice}} and {{lang}}. Needed on a Twilio trial account."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^(https://\\S+)?$", var.twilio_twiml_url))
+    error_message = "twilio_twiml_url must be an https URL, or empty."
+  }
+}

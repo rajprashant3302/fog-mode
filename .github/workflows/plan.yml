@@ -54,6 +54,7 @@ jobs:
       TF_VAR_voice_provider: ${{ vars.VOICE_PROVIDER }}
       TF_VAR_twilio_account_sid: ${{ vars.TWILIO_ACCOUNT_SID }}
       TF_VAR_twilio_from_number: ${{ vars.TWILIO_FROM_NUMBER }}
+      TF_VAR_twilio_twiml_url: ${{ vars.TWILIO_TWIML_URL }}
       TF_VAR_voice_allowed_numbers: ${{ secrets.VOICE_ALLOWED_NUMBERS }}
     steps:
       - uses: actions/checkout@v6

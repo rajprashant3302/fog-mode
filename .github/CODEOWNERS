@@ -3,14 +3,14 @@
 # then uncomment the lines.
 #
 # Mrinal: data in
-# /infra/                         MRINAL_GITHUB_USERNAME
-# /services/ingest/               MRINAL_GITHUB_USERNAME
-# /web/src/pages/trip-entry/      MRINAL_GITHUB_USERNAME
+# /infra/                         m_s_sat
+# /services/ingest/               m_s_sat
+# /web/src/pages/trip-entry/      m_s_sat
 #
 # Prashant: decision out
-# /services/engine/               PRASHANT_GITHUB_USERNAME
-# /web/                           PRASHANT_GITHUB_USERNAME
-# /amplify.yml                    PRASHANT_GITHUB_USERNAME
+# /services/engine/               rajprashant3302
+# /web/                           rajprashant3302
+# /amplify.yml                    rajprashant3302
 #
 # Both: the agreement between the two halves
-# /contracts/                     MRINAL_GITHUB_USERNAME PRASHANT_GITHUB_USERNAME
+# /contracts/                     m_s_sat rajprashant3302

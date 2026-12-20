@@ -103,6 +103,7 @@ should call (Environments → `dev` or `prod`):
 | Variable | `VOICE_PROVIDER`        | `twilio`                                                                   |
 | Variable | `TWILIO_ACCOUNT_SID`    | The account SID from the Twilio console (`AC…`)                            |
 | Variable | `TWILIO_FROM_NUMBER`    | Your Twilio number in E.164 form, such as `+14155550100`                   |
+| Variable | `TWILIO_TWIML_URL`      | A TwiML Bin URL that says `{{text}}`; required on a Twilio trial account   |
 | Secret   | `TWILIO_AUTH_TOKEN`     | The auth token from the Twilio console                                     |
 | Secret   | `VOICE_ALLOWED_NUMBERS` | Numbers that may be called, comma-separated; `*` (prod only) allows anyone |
 

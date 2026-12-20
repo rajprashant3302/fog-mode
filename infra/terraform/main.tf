@@ -87,4 +87,5 @@ module "engine" {
   voice_allowed_numbers = var.voice_allowed_numbers
   twilio_account_sid    = var.twilio_account_sid
   twilio_from_number    = var.twilio_from_number
+  twilio_twiml_url      = var.twilio_twiml_url
 }
