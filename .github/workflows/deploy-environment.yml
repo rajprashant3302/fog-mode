@@ -34,6 +34,11 @@ jobs:
     env:
       ENVIRONMENT: ${{ inputs.environment }}
       TF_VAR_ops_alert_email: ${{ secrets.OPS_ALERT_EMAIL }}
+      # Phone-call alerts. Unset means no calls: nothing is dialled without an allowed number.
+      TF_VAR_voice_provider: ${{ vars.VOICE_PROVIDER }}
+      TF_VAR_twilio_account_sid: ${{ vars.TWILIO_ACCOUNT_SID }}
+      TF_VAR_twilio_from_number: ${{ vars.TWILIO_FROM_NUMBER }}
+      TF_VAR_voice_allowed_numbers: ${{ secrets.VOICE_ALLOWED_NUMBERS }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -61,6 +66,7 @@ jobs:
         env:
           RAILRADAR_API_KEY: ${{ secrets.RAILRADAR_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
         run: |
           sync() {
             local name="$1" value="$2" current
@@ -78,6 +84,10 @@ jobs:
           }
           sync "/fogmode/$ENVIRONMENT/railradar-api-key" "$RAILRADAR_API_KEY" RAILRADAR_API_KEY
           sync "/fogmode/$ENVIRONMENT/telegram-bot-token" "$TELEGRAM_BOT_TOKEN" TELEGRAM_BOT_TOKEN
+          # Only teams that place calls through Twilio need its token, so others get no warning.
+          if [ -n "$TWILIO_AUTH_TOKEN" ] || [ -n "$TF_VAR_twilio_account_sid" ]; then
+            sync "/fogmode/$ENVIRONMENT/twilio-auth-token" "$TWILIO_AUTH_TOKEN" TWILIO_AUTH_TOKEN
+          fi
 
       # The session-signing key is made here once, at random, and kept across deploys. To sign
       # everyone out, delete the parameter and redeploy. Without --overwrite the put fails if the

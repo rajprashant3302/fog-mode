@@ -89,6 +89,24 @@ The poller and ticker schedules start off to save RailRadar quota. Once a trip c
 app shows a verdict, set `schedules_enabled = true` in `infra/terraform/envs/<env>.tfvars` and
 merge it.
 
+### 5. Turn phone calls on (optional)
+
+Phone-call alerts go out through Twilio and stay off until this is set. In each environment that
+should call (Environments → `dev` or `prod`):
+
+| Kind     | Name                    | Value                                                                      |
+| -------- | ----------------------- | -------------------------------------------------------------------------- |
+| Variable | `VOICE_PROVIDER`        | `twilio`                                                                   |
+| Variable | `TWILIO_ACCOUNT_SID`    | The account SID from the Twilio console (`AC…`)                            |
+| Variable | `TWILIO_FROM_NUMBER`    | Your Twilio number in E.164 form, such as `+14155550100`                   |
+| Secret   | `TWILIO_AUTH_TOKEN`     | The auth token from the Twilio console                                     |
+| Secret   | `VOICE_ALLOWED_NUMBERS` | Numbers that may be called, comma-separated; `*` (prod only) allows anyone |
+
+Then redeploy. The deploy copies the token to `/fogmode/<env>/twilio-auth-token`. A passenger is
+called only if they ticked consent and their number is allowed; a Twilio trial account can also
+call only the numbers verified in its console. The plan comment on pull requests sees
+repository-level values only, so settings made per environment show there as changes.
+
 ## Everyday
 
 | To                                | Do                                                                                    |

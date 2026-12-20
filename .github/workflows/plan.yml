@@ -49,6 +49,12 @@ jobs:
         environment: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.environment) || '["dev","prod"]') }}
     env:
       TF_VAR_ops_alert_email: ${{ secrets.OPS_ALERT_EMAIL }}
+      # Repository-level values only: this job runs in no GitHub environment, so a setting made
+      # per environment shows up here as a change the deploy will not actually make.
+      TF_VAR_voice_provider: ${{ vars.VOICE_PROVIDER }}
+      TF_VAR_twilio_account_sid: ${{ vars.TWILIO_ACCOUNT_SID }}
+      TF_VAR_twilio_from_number: ${{ vars.TWILIO_FROM_NUMBER }}
+      TF_VAR_voice_allowed_numbers: ${{ secrets.VOICE_ALLOWED_NUMBERS }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6

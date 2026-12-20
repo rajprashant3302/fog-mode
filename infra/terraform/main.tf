@@ -82,4 +82,9 @@ module "engine" {
   train_runs_table_name = module.foundation.train_runs_table_name
   train_runs_table_arn  = module.foundation.train_runs_table_arn
   ops_alerts_topic_arn  = module.foundation.ops_alerts_topic_arn
+
+  voice_provider        = var.voice_provider
+  voice_allowed_numbers = var.voice_allowed_numbers
+  twilio_account_sid    = var.twilio_account_sid
+  twilio_from_number    = var.twilio_from_number
 }

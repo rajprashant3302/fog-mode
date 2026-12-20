@@ -106,3 +106,46 @@ variable "monthly_budget_usd" {
   type        = number
   default     = 0
 }
+
+# ------------------------------------------------------------------ phone-call alerts
+# All set by deploy-environment.yml from GitHub variables and secrets. Calls stay off until
+# voice_allowed_numbers lets a number through, so an empty setup never dials anyone.
+
+variable "voice_provider" {
+  description = "twilio, aws (End User Messaging), or empty to use Twilio when its account SID is set."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = contains(["", "twilio", "aws"], var.voice_provider)
+    error_message = "voice_provider must be twilio, aws or empty."
+  }
+}
+
+variable "voice_allowed_numbers" {
+  description = "Comma-separated E.164 numbers that may be called; * allows every consenting passenger, in prod only."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "twilio_account_sid" {
+  type    = string
+  default = ""
+
+  validation {
+    condition     = can(regex("^(AC[0-9a-f]{32})?$", var.twilio_account_sid))
+    error_message = "twilio_account_sid must look like AC followed by 32 hex characters, or be empty."
+  }
+}
+
+variable "twilio_from_number" {
+  description = "The Twilio number calls come from, in E.164 form such as +14155550100."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^(\\+[1-9][0-9]{6,14})?$", var.twilio_from_number))
+    error_message = "twilio_from_number must be in E.164 form, such as +14155550100, or empty."
+  }
+}

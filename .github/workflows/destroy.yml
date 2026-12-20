@@ -100,7 +100,7 @@ jobs:
       - name: Delete secrets from SSM
         if: inputs.delete_secrets
         run: |
-          aws ssm delete-parameters --names "/fogmode/$ENVIRONMENT/railradar-api-key" "/fogmode/$ENVIRONMENT/telegram-bot-token" "/fogmode/$ENVIRONMENT/jwt-secret" \
+          aws ssm delete-parameters --names "/fogmode/$ENVIRONMENT/railradar-api-key" "/fogmode/$ENVIRONMENT/telegram-bot-token" "/fogmode/$ENVIRONMENT/twilio-auth-token" "/fogmode/$ENVIRONMENT/jwt-secret" \
             --query '{deleted: DeletedParameters, missing: InvalidParameters}'
 
       - name: Summary
