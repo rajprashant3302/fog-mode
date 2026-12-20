@@ -61,7 +61,9 @@ resource "aws_scheduler_schedule" "every_minute" {
   target {
     arn      = each.value.arn
     role_arn = aws_iam_role.scheduler.arn
-    input    = jsonencode({ scheduledTime = "<aws.scheduler.scheduled-time>" })
+    # A plain string, not jsonencode: jsonencode writes < and > as \u003c and \u003e, and the
+    # scheduler then no longer sees the placeholder it fills in with the time.
+    input = "{\"scheduledTime\":\"<aws.scheduler.scheduled-time>\"}"
 
     retry_policy {
       maximum_retry_attempts       = 0
